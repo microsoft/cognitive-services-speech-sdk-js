@@ -6,17 +6,18 @@
 // ({ "token": "...", "expiresOnTimestamp": <ms> }) on stdout. The tests call this script synchronously
 // (tests/EntraAuth.ts), because most tests build their speech config synchronously.
 //
-// Credential: workload identity federation (AzurePipelinesCredential) when SERVICE_APP_ID,
-// SERVICE_CONNECTION_ID and SYSTEM_ACCESSTOKEN are set (Azure Pipelines), otherwise DefaultAzureCredential
-// (for example, Azure CLI sign-in on a developer machine).
-// Usage: node scripts/get-entra-token.cjs <tenantId>
+// Credential: workload identity federation (AzurePipelinesCredential) when SERVICE_APP_ID, SERVICE_TENANT_ID,
+// SERVICE_CONNECTION_ID and SYSTEM_ACCESSTOKEN are set (Azure Pipelines; tests/EntraAuth.ts sets the first three
+// from the subscriptions JSON), otherwise DefaultAzureCredential (for example, Azure CLI sign-in on a developer
+// machine).
+// Usage: node scripts/get-entra-token.cjs
 
 const { AzurePipelinesCredential, DefaultAzureCredential } = require("@azure/identity");
 
 const scope = "https://cognitiveservices.azure.com/.default";
 
 async function main() {
-    const tenantId = process.env.SERVICE_TENANT_ID || process.argv[2];
+    const tenantId = process.env.SERVICE_TENANT_ID;
     const clientId = process.env.SERVICE_APP_ID;
     const serviceConnectionId = process.env.SERVICE_CONNECTION_ID;
     const systemAccessToken = process.env.SYSTEM_ACCESSTOKEN;

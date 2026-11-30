@@ -45,8 +45,9 @@ export class EntraAuth {
     public static getAccessToken(): AccessToken {
         if (!EntraAuth.cachedToken || EntraAuth.cachedToken.expiresOnTimestamp - Date.now() < EntraAuth.RefreshMarginMs) {
             const script: string = path.resolve(__dirname, "..", "scripts", "get-entra-token.cjs");
-            const output: string = execFileSync(process.execPath, [script, EntraAuth.tenantId()], {
+            const output: string = execFileSync(process.execPath, [script], {
                 encoding: "utf8",
+                env: EntraAuth.workloadIdentityEnvironment(),
                 stdio: ["ignore", "pipe", "inherit"],
             });
             EntraAuth.cachedToken = JSON.parse(output) as AccessToken;
@@ -110,8 +111,16 @@ export class EntraAuth {
         return config;
     }
 
-    private static tenantId(): string {
+    // The workload identity federation IDs (service connection Speedme-Dev-Carbon) come from the AADSpeechClientSecret
+    // entry of the subscriptions JSON, unless the environment already sets them. The token script uses workload
+    // identity federation only when SYSTEM_ACCESSTOKEN is also set (Azure Pipelines).
+    private static workloadIdentityEnvironment(): NodeJS.ProcessEnv {
         const aadEntry: SubscriptionRegion = ConfigLoader.instance.getSubscriptionRegion(SubscriptionsRegionsKeys.AAD_SPEECH_CLIENT_SECRET);
-        return (aadEntry && aadEntry.TenantId) || EntraAuth.DefaultTenantId;
+        return {
+            ...process.env,
+            SERVICE_APP_ID: process.env.SERVICE_APP_ID || (aadEntry && aadEntry.ClientId) || "",
+            SERVICE_CONNECTION_ID: process.env.SERVICE_CONNECTION_ID || (aadEntry && aadEntry.ServiceConnectionId) || "",
+            SERVICE_TENANT_ID: process.env.SERVICE_TENANT_ID || (aadEntry && aadEntry.TenantId) || EntraAuth.DefaultTenantId,
+        };
     }
 }

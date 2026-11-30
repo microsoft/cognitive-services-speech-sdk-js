@@ -16,8 +16,10 @@ Speech resources that the tests use. `EntraAuth.ts` gets an access token for the
 `https://cognitiveservices.azure.com/.default` and uses the speech token format `aad#<ResourceId>#<accessToken>`.
 
 - Azure Pipelines: workload identity federation (`AzurePipelinesCredential`) with the service connection
-  `Speedme-Dev-Carbon`. `ci/generate-subscription-file.yml` sets `SERVICE_APP_ID`, `SERVICE_TENANT_ID`, and
-  `SERVICE_CONNECTION_ID`; the test step maps `SYSTEM_ACCESSTOKEN`.
+  `Speedme-Dev-Carbon`. The IDs of the service connection come from the `AADSpeechClientSecret` entry
+  (`ClientId`, `TenantId`, `ServiceConnectionId`). `ci/generate-subscription-file.yml` references the service
+  connection (Azure DevOps issues federation tokens only to stages that reference it); the test step maps
+  `SYSTEM_ACCESSTOKEN`.
 - Local runs: `DefaultAzureCredential`, for example after `az login`. Your account needs the role
   **Cognitive Services Speech User** on the resources.
 

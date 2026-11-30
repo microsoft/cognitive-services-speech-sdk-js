@@ -39,6 +39,16 @@ export interface SubscriptionRegion {
      * The Microsoft Entra ID tenant (optional).
      */
     TenantId?: string;
+
+    /**
+     * The client (application) ID of the workload identity federation service connection (optional).
+     */
+    ClientId?: string;
+
+    /**
+     * The ID of the workload identity federation service connection (optional).
+     */
+    ServiceConnectionId?: string;
 }
 
 /**
