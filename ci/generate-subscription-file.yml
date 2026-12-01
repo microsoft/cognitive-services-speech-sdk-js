@@ -21,3 +21,16 @@ steps:
   env:
     CARBON_SUBSCRIPTIONS_JSON: $(CarbonSubscriptionsJson)
   displayName: "Ensure subscriptions .json file"
+# The tests use Microsoft Entra ID (tests/EntraAuth.ts) through workload identity federation with the service
+# connection Speedme-Dev-Carbon. Azure DevOps issues federation (OIDC) tokens for a service connection only to
+# stages that reference it, and this task is that reference. The IDs of the service connection come from the
+# subscriptions JSON (AADSpeechClientSecret: ClientId, TenantId, ServiceConnectionId); the test steps must map
+# SYSTEM_ACCESSTOKEN.
+- task: AzureCLI@2
+  displayName: "Reference the Microsoft Entra ID (workload identity federation) service connection"
+  inputs:
+    azureSubscription: 'Speedme-Dev-Carbon'
+    scriptType: 'bash'
+    scriptLocation: 'inlineScript'
+    inlineScript: |
+      echo "Authenticated with the service connection."
