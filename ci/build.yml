@@ -116,7 +116,14 @@ jobs:
   - template: generate-subscription-file.yml
   - bash: |
       set -u -e -x -o pipefail
-      npm run test:non-connection
+      # Mask secret values in the test output and the JUnit file (ci/redact-secrets.pl) before they are published.
+      set +e
+      npm run test:non-connection 2>&1 | perl ci/redact-secrets.pl
+      status=("${PIPESTATUS[@]}")
+      set -e
+      if [[ -f test-javascript-junit.xml ]]; then perl ci/redact-secrets.pl test-javascript-junit.xml; fi
+      [[ ${status[1]} == 0 ]] || { echo "##[error]Could not mask the test output."; exit 1; }
+      exit "${status[0]}"
     displayName: Run tests
     condition: and(succeeded(), eq(variables['SPEECHSDK_RUN_TESTS'], 'true'))
     env:
@@ -288,7 +295,14 @@ jobs:
   - bash: |
       set -u -e -x -o pipefail
       export ENABLE_PRIVATE_LINK_TESTS=true
-      npm run test:connection
+      # Mask secret values in the test output and the JUnit file (ci/redact-secrets.pl) before they are published.
+      set +e
+      npm run test:connection 2>&1 | perl ci/redact-secrets.pl
+      status=("${PIPESTATUS[@]}")
+      set -e
+      if [[ -f test-javascript-junit.xml ]]; then perl ci/redact-secrets.pl test-javascript-junit.xml; fi
+      [[ ${status[1]} == 0 ]] || { echo "##[error]Could not mask the test output."; exit 1; }
+      exit "${status[0]}"
     displayName: Run tests
     condition: and(succeeded(), eq(variables['SPEECHSDK_RUN_TESTS'], 'true'))
     env:
@@ -320,6 +334,10 @@ jobs:
       docker rm tts_container
       docker rm sr_container
       docker rm lid_container
+
+      # Mask secret values in the container logs before they are published. If this fails, the step stops before
+      # the copy.
+      perl ci/redact-secrets.pl tts_container.log sr_container.log lid_container.log
 
       DOCKER_LOG_DIR=$(Build.ArtifactStagingDirectory)/DockerLogs
       mkdir -p $DOCKER_LOG_DIR

@@ -18,6 +18,11 @@ steps:
     : "${CARBON_SUBSCRIPTIONS_JSON:?CarbonSubscriptionsJson is required}"
     mkdir -p "$BUILD_SOURCESDIRECTORY/secrets"
     printf '%s' "$CARBON_SUBSCRIPTIONS_JSON" > "$BUILD_SOURCESDIRECTORY/secrets/test.subscriptions.regions.json"
+    # Register the test configuration secrets with the pipeline, so that later steps in this job mask them in logs.
+    grep -o '"Key"[[:space:]]*:[[:space:]]*"[^"]*"' "$BUILD_SOURCESDIRECTORY/secrets/test.subscriptions.regions.json" \
+      | sed 's/.*"\([^"]*\)"$/\1/' | while IFS= read -r key; do
+        [[ -n "$key" ]] && echo "##vso[task.setsecret]$key"
+      done || true
   env:
     CARBON_SUBSCRIPTIONS_JSON: $(CarbonSubscriptionsJson)
   displayName: "Ensure subscriptions .json file"
