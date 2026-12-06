@@ -1,3 +1,5 @@
+# No command tracing while the test configuration is loaded; the previous setting is restored at the end.
+{ _speechsdk_xtrace=$-; set +x; } 2>/dev/null
 
 export JSONSETTINGS_SCRIPT_FOLDER="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"  
 
@@ -45,3 +47,6 @@ else
     redact_input_with "${SPEECHSDK_GLOBAL_STRINGS_TO_REDACT[@]}"
   }
 fi
+
+if [[ $_speechsdk_xtrace == *x* ]]; then set -x; fi
+unset _speechsdk_xtrace

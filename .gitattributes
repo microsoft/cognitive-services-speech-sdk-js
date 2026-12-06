@@ -15,8 +15,9 @@ LICENSE text
 *.html text
 *.ps1 text
 
-# Bash only with Unix line endings
+# Bash and Perl only with Unix line endings
 *.sh text eol=lf
+*.pl text eol=lf
 
 # Binary extensions:
 *.wav binary
