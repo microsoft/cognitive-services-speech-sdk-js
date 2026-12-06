@@ -842,13 +842,18 @@ export abstract class ServiceRecognizerBase implements IDisposable {
             } catch { }
         }
 
-        const connection: IConnection = await this.fetchConnection();
-        await connection.send(new SpeechConnectionMessage(
-            MessageType.Text,
-            "telemetry",
-            this.privRequestSession.requestId,
-            "application/json",
-            telemetryData));
+        try {
+            const connection: IConnection = await this.fetchConnection();
+            await connection.send(new SpeechConnectionMessage(
+                MessageType.Text,
+                "telemetry",
+                this.privRequestSession.requestId,
+                "application/json",
+                telemetryData));
+        } catch {
+            // Telemetry is best effort. The service may already have closed the socket right after
+            // turn.end; a rejection here would end the receive loop in receiveMessage() silently.
+        }
     }
 
     // Cancels recognition.
