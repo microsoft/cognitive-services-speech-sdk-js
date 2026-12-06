@@ -121,7 +121,10 @@ jobs:
       npm run test:non-connection 2>&1 | perl ci/redact-secrets.pl
       status=("${PIPESTATUS[@]}")
       set -e
-      if [[ -f test-javascript-junit.xml ]]; then perl ci/redact-secrets.pl test-javascript-junit.xml; fi
+      if [[ -f test-javascript-junit.xml ]]; then
+        perl ci/redact-secrets.pl test-javascript-junit.xml \
+          || { rm -f test-javascript-junit.xml; echo "##[error]Could not mask the test results; the file is removed."; exit 1; }
+      fi
       [[ ${status[1]} == 0 ]] || { echo "##[error]Could not mask the test output."; exit 1; }
       exit "${status[0]}"
     displayName: Run tests
@@ -300,7 +303,10 @@ jobs:
       npm run test:connection 2>&1 | perl ci/redact-secrets.pl
       status=("${PIPESTATUS[@]}")
       set -e
-      if [[ -f test-javascript-junit.xml ]]; then perl ci/redact-secrets.pl test-javascript-junit.xml; fi
+      if [[ -f test-javascript-junit.xml ]]; then
+        perl ci/redact-secrets.pl test-javascript-junit.xml \
+          || { rm -f test-javascript-junit.xml; echo "##[error]Could not mask the test results; the file is removed."; exit 1; }
+      fi
       [[ ${status[1]} == 0 ]] || { echo "##[error]Could not mask the test output."; exit 1; }
       exit "${status[0]}"
     displayName: Run tests
