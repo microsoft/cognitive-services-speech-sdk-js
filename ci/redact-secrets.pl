@@ -17,6 +17,7 @@
 use strict;
 use warnings;
 use FindBin;
+use IO::Handle;
 use JSON::PP ();
 
 sub fail { print STDERR "redact-secrets: $_[0]\n"; exit 2; }
@@ -71,6 +72,7 @@ if (@ARGV) {
         while (my $line = <$in>) {
             print {$out} redact($line) or do { unlink $tmp; fail("cannot write $tmp: $!") };
         }
+        if ($in->error) { unlink $tmp; fail("cannot read $file"); }
         close($in) or do { unlink $tmp; fail("cannot read $file: $!") };
         close($out) or do { unlink $tmp; fail("cannot write $tmp: $!") };
         rename($tmp, $file) or do { unlink $tmp; fail("cannot replace $file: $!") };
@@ -82,4 +84,5 @@ if (@ARGV) {
     while (my $line = <STDIN>) {
         print redact($line) or fail("cannot write the output: $!");
     }
+    fail("cannot read the input") if STDIN->error;
 }
