@@ -19,10 +19,9 @@ steps:
     mkdir -p "$BUILD_SOURCESDIRECTORY/secrets"
     printf '%s' "$CARBON_SUBSCRIPTIONS_JSON" > "$BUILD_SOURCESDIRECTORY/secrets/test.subscriptions.regions.json"
     # Register the test configuration secrets with the pipeline, so that later steps in this job mask them in logs.
-    grep -o '"Key"[[:space:]]*:[[:space:]]*"[^"]*"' "$BUILD_SOURCESDIRECTORY/secrets/test.subscriptions.regions.json" \
-      | sed 's/.*"\([^"]*\)"$/\1/' | while IFS= read -r key; do
-        [[ -n "$key" ]] && echo "##vso[task.setsecret]$key"
-      done || true
+    perl ci/redact-secrets.pl --list-keys | while IFS= read -r key; do
+      echo "##vso[task.setsecret]$key"
+    done
   env:
     CARBON_SUBSCRIPTIONS_JSON: $(CarbonSubscriptionsJson)
   displayName: "Ensure subscriptions .json file"
