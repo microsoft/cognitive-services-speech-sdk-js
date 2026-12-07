@@ -121,7 +121,12 @@ jobs:
       npm run test:non-connection 2>&1 | perl ci/redact-secrets.pl
       status=("${PIPESTATUS[@]}")
       set -e
-      if [[ -f test-javascript-junit.xml ]]; then perl ci/redact-secrets.pl test-javascript-junit.xml; fi
+      if [[ -f test-javascript-junit.xml ]]; then
+        perl ci/redact-secrets.pl test-javascript-junit.xml \
+          || { rm -f test-javascript-junit.xml; echo "##[error]Could not mask the test results; the file is removed."; exit 1; }
+        # The test results are published only after they are masked.
+        echo "##vso[task.setvariable variable=SPEECHSDK_JUNIT_MASKED]true"
+      fi
       [[ ${status[1]} == 0 ]] || { echo "##[error]Could not mask the test output."; exit 1; }
       exit "${status[0]}"
     displayName: Run tests
@@ -135,7 +140,7 @@ jobs:
       testRunner: JUnit
       testResultsFiles: 'test-javascript-junit.xml'
       failTaskOnFailedTests: true
-    condition: and(succeededOrFailed(), eq(variables['SPEECHSDK_RUN_TESTS'], 'true'))
+    condition: and(succeededOrFailed(), eq(variables['SPEECHSDK_RUN_TESTS'], 'true'), eq(variables['SPEECHSDK_JUNIT_MASKED'], 'true'))
   - task: DownloadBuildArtifacts@1
     displayName: Download artifacts
     inputs:
@@ -300,7 +305,12 @@ jobs:
       npm run test:connection 2>&1 | perl ci/redact-secrets.pl
       status=("${PIPESTATUS[@]}")
       set -e
-      if [[ -f test-javascript-junit.xml ]]; then perl ci/redact-secrets.pl test-javascript-junit.xml; fi
+      if [[ -f test-javascript-junit.xml ]]; then
+        perl ci/redact-secrets.pl test-javascript-junit.xml \
+          || { rm -f test-javascript-junit.xml; echo "##[error]Could not mask the test results; the file is removed."; exit 1; }
+        # The test results are published only after they are masked.
+        echo "##vso[task.setvariable variable=SPEECHSDK_JUNIT_MASKED]true"
+      fi
       [[ ${status[1]} == 0 ]] || { echo "##[error]Could not mask the test output."; exit 1; }
       exit "${status[0]}"
     displayName: Run tests
@@ -314,7 +324,7 @@ jobs:
       testRunner: JUnit
       testResultsFiles: 'test-javascript-junit.xml'
       failTaskOnFailedTests: true
-    condition: and(succeededOrFailed(), eq(variables['SPEECHSDK_RUN_TESTS'], 'true'))
+    condition: and(succeededOrFailed(), eq(variables['SPEECHSDK_RUN_TESTS'], 'true'), eq(variables['SPEECHSDK_JUNIT_MASKED'], 'true'))
   - bash: |
       set -u -e -x -o pipefail
 
