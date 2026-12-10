@@ -10,6 +10,7 @@ import {
     BackgroundEvent,
     ConnectionClosedEvent,
     ConnectionEvent,
+    ConnectionMessage,
     ConnectionState,
     createNoDashGuid,
     Deferred,
@@ -842,13 +843,17 @@ export abstract class ServiceRecognizerBase implements IDisposable {
             } catch { }
         }
 
-        const connection: IConnection = await this.fetchConnection();
-        await connection.send(new SpeechConnectionMessage(
-            MessageType.Text,
-            "telemetry",
-            this.privRequestSession.requestId,
-            "application/json",
-            telemetryData));
+        try {
+            const connection: IConnection = await this.fetchConnection();
+            await connection.send(new SpeechConnectionMessage(
+                MessageType.Text,
+                "telemetry",
+                this.privRequestSession.requestId,
+                "application/json",
+                telemetryData));
+        } catch {
+            // Telemetry is best effort; a closing transport must not stop recognition.
+        }
     }
 
     // Cancels recognition.
@@ -881,17 +886,38 @@ export abstract class ServiceRecognizerBase implements IDisposable {
     protected receiveMessageOverride: () => Promise<void> = undefined;
 
     protected async receiveMessage(): Promise<void> {
+        const recogNumber = this.privRequestSession.recogNumber;
         try {
             if (this.privIsDisposed) {
                 // We're done.
                 return;
             }
 
-            let connection = await this.fetchConnection();
-            const message = await connection.read();
+            let connection: IConnection;
+            let message: ConnectionMessage;
+            try {
+                connection = await this.fetchConnection();
+                if (this.privIsDisposed || this.privRequestSession.recogNumber !== recogNumber) {
+                    return;
+                }
+                message = await connection.read();
+            } catch (error) {
+                if (connection !== undefined) {
+                    return this.recoverReceiveMessage(connection, recogNumber, error);
+                }
+                if (!this.privIsDisposed && this.privRequestSession.isRecognizing &&
+                    this.privRequestSession.recogNumber === recogNumber) {
+                    await this.cancelRecognitionLocal(CancellationReason.Error, CancellationErrorCode.ConnectionFailure, String(error));
+                }
+                return;
+            }
+
+            if (this.privIsDisposed || this.privRequestSession.recogNumber !== recogNumber) {
+                return;
+            }
 
             if (this.receiveMessageOverride !== undefined) {
-                return this.receiveMessageOverride();
+                return await this.receiveMessageOverride();
             }
 
             // indicates we are draining the queue and it came with no message;
@@ -977,8 +1003,12 @@ export abstract class ServiceRecognizerBase implements IDisposable {
                             }
                             return;
                         } else {
-                            connection = await this.fetchConnection();
-                            await this.sendPrePayloadJSON(connection);
+                            try {
+                                connection = await this.fetchConnection();
+                                await this.sendPrePayloadJSON(connection);
+                            } catch (error) {
+                                return this.recoverReceiveMessage(connection, recogNumber, error);
+                            }
                         }
                         break;
 
@@ -996,9 +1026,37 @@ export abstract class ServiceRecognizerBase implements IDisposable {
                         }
                 }
             }
-            return this.receiveMessage();
+            if (this.privRequestSession.recogNumber === recogNumber) {
+                return this.receiveMessage();
+            }
         } catch (error) {
-            return null;
+            if (!this.privIsDisposed && this.privRequestSession.isRecognizing &&
+                this.privRequestSession.recogNumber === recogNumber) {
+                await this.cancelRecognitionLocal(CancellationReason.Error, CancellationErrorCode.RuntimeError, String(error));
+            }
+        }
+    }
+
+    private async recoverReceiveMessage(connection: IConnection, recogNumber: number, error: unknown): Promise<void> {
+        const isCurrent = (): boolean => !this.privIsDisposed && this.privRequestSession.isRecognizing &&
+            this.privRequestSession.recogNumber === recogNumber;
+        if (!isCurrent()) {
+            return;
+        }
+        const stopped = new Deferred<void>();
+        const audioNodeId = this.privRequestSession.audioNodeId;
+        const listener = this.privAudioSource.events.attach((event: AudioSourceEvent): void => {
+            if (event instanceof AudioStreamNodeDetachedEvent && event.audioNodeId === audioNodeId) {
+                stopped.resolve();
+            }
+        });
+        try {
+            await this.recoverFromConnectionFailure(connection, recogNumber, error, stopped.promise, "Receive message failed");
+        } finally {
+            await listener.detach();
+        }
+        if (isCurrent()) {
+            return this.receiveMessage();
         }
     }
 
@@ -1415,7 +1473,7 @@ export abstract class ServiceRecognizerBase implements IDisposable {
         this.privAudioUploadWait = wakeup;
         const sendCompletion: Promise<void> = sendPromise.then(
             (): Promise<void> => wakeup.promise,
-            (error: unknown): Promise<void> => this.recoverFromEofSendFailure(connection, recogNumber, error, wakeup.promise));
+            (error: unknown): Promise<void> => this.recoverFromConnectionFailure(connection, recogNumber, error, wakeup.promise, "EOF audio send failed"));
         try {
             // A close or terminal lifecycle transition may precede listener registration.
             if (connection.state() !== ConnectionState.Connected ||
@@ -1434,7 +1492,7 @@ export abstract class ServiceRecognizerBase implements IDisposable {
         }
     }
 
-    private async recoverFromEofSendFailure(connection: IConnection, recogNumber: number, error: unknown, stopped: Promise<void>): Promise<void> {
+    private async recoverFromConnectionFailure(connection: IConnection, recogNumber: number, error: unknown, stopped: Promise<void>, failureDescription: string): Promise<void> {
         const isCurrent = (): boolean => !this.privIsDisposed && this.privRequestSession.isRecognizing &&
             this.privRequestSession.recogNumber === recogNumber;
         if (!isCurrent() || connection.state() === ConnectionState.Disconnected) {
@@ -1442,7 +1500,7 @@ export abstract class ServiceRecognizerBase implements IDisposable {
         }
         if (this.privRequestSession.numConnectionAttempts > this.privRecognizerConfig.maxRetryCount) {
             await this.cancelRecognitionLocal(CancellationReason.Error, CancellationErrorCode.ConnectionFailure,
-                `EOF audio send failed: ${String(error)}. Connection retry limit reached`);
+                `${failureDescription}: ${String(error)}. Connection retry limit reached`);
             return;
         }
 
@@ -1454,14 +1512,14 @@ export abstract class ServiceRecognizerBase implements IDisposable {
                     reject(new Error(`Failed transport did not close within ${failedTransportCloseTimeoutMs} ms`));
                 }, failedTransportCloseTimeoutMs);
             });
-            await Promise.race([connection.dispose("EOF audio send failed"), deadline, stopped]);
+            await Promise.race([connection.dispose(failureDescription), deadline, stopped]);
             if (isCurrent() && connection.state() !== ConnectionState.Disconnected) {
                 throw new Error("Failed transport remained connected after close");
             }
         } catch (closeError) {
             if (isCurrent()) {
                 await this.cancelRecognitionLocal(CancellationReason.Error, CancellationErrorCode.ConnectionFailure,
-                    `EOF audio send failed: ${String(error)}. Recovery failed: ${String(closeError)}`);
+                    `${failureDescription}: ${String(error)}. Recovery failed: ${String(closeError)}`);
             }
         } finally {
             clearTimeout(timer);
