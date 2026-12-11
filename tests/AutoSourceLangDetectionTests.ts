@@ -398,11 +398,12 @@ describe.each([true, false])("Service based tests", (forceNodeWebSocket: boolean
         expect(a.properties.getProperty(sdk.PropertyId.SpeechServiceConnection_LanguageIdMode)).toEqual("AtStart");
 
         const con: sdk.Connection = sdk.Connection.fromRecognizer(r);
+        let contextValidated: boolean = false;
 
         con.messageSent = (args: sdk.ConnectionMessageEventArgs): void => {
             if (args.message.path === "speech.context" && args.message.isTextMessage) {
-                const message: SpeechContext = JSON.parse(args.message.TextMessage) as SpeechContext;
                 try {
+                    const message: SpeechContext = JSON.parse(args.message.TextMessage) as SpeechContext;
                     expect(message.languageId).not.toBeUndefined();
                     expect(message.languageId.mode).not.toBeUndefined();
                     expect(message.languageId.mode).toEqual("DetectAtAudioStart");
@@ -423,7 +424,7 @@ describe.each([true, false])("Service based tests", (forceNodeWebSocket: boolean
                     expect(message.phraseDetection.customModels[1]).not.toBeUndefined();
                     expect(message.phraseDetection.customModels[1].language).toEqual("de-DE");
                     expect(message.phraseDetection.customModels[1].endpoint).toEqual("otherEndpointId");
-                    done.resolve();
+                    contextValidated = true;
                 } catch (error) {
                     done.reject(error);
                 }
@@ -440,16 +441,20 @@ describe.each([true, false])("Service based tests", (forceNodeWebSocket: boolean
 
         r.recognizeOnceAsync((result: sdk.SpeechRecognitionResult): void => {
             try {
+                expect(contextValidated).toEqual(true);
                 expect(result).not.toBeUndefined();
                 expect(result.text).toEqual(Settings.WaveFileText);
                 expect(result.properties).not.toBeUndefined();
                 expect(result.properties.getProperty(sdk.PropertyId.SpeechServiceResponse_JsonResult)).not.toBeUndefined();
+                done.resolve();
             } catch (error) {
                 done.reject(error);
             }
         }, (error: string): void => {
             done.reject(error);
         });
+
+        await done.promise;
     }, 10000); // testAddLIDCustomModels
 
 

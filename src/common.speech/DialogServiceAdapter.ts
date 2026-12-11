@@ -94,7 +94,8 @@ export class DialogServiceAdapter extends ServiceRecognizerBase {
         this.recognizeOverride =
             (recoMode: RecognitionMode, successCallback: (e: SpeechRecognitionResult) => void, errorCallback: (e: string) => void): Promise<void> =>
                 this.listenOnce(recoMode, successCallback, errorCallback);
-        this.postConnectImplOverride = (connection: Promise<IConnection>): Promise<IConnection> => this.dialogConnectImpl(connection);
+        this.postConnectImplOverride = (connection: Promise<IConnection>, allowConnectionWhileStopped: boolean = false): Promise<IConnection> =>
+            this.dialogConnectImpl(connection, allowConnectionWhileStopped);
         this.configConnectionOverride = (connection: IConnection): Promise<IConnection> => this.configConnection(connection);
         this.disconnectOverride = (): Promise<void> => this.privDisconnect();
         this.privDialogAudioSource = audioSource;
@@ -122,7 +123,7 @@ export class DialogServiceAdapter extends ServiceRecognizerBase {
         };
 
         const agentMessageJson = JSON.stringify(agentMessage);
-        const connection: IConnection = await this.fetchConnection();
+        const connection: IConnection = await this.fetchConnection(true);
         await connection.send(new SpeechConnectionMessage(
             MessageType.Text,
             "agent",
@@ -385,12 +386,12 @@ export class DialogServiceAdapter extends ServiceRecognizerBase {
     }
 
     // Establishes a websocket connection to the end point.
-    private dialogConnectImpl(connection: Promise<IConnection>): Promise<IConnection> {
-        this.privConnectionLoop = this.startMessageLoop();
+    private dialogConnectImpl(connection: Promise<IConnection>, allowConnectionWhileStopped: boolean = false): Promise<IConnection> {
+        this.privConnectionLoop = this.startMessageLoop(allowConnectionWhileStopped);
         return connection;
     }
 
-    private receiveDialogMessageOverride(): Promise<void> {
+    private receiveDialogMessageOverride(allowConnectionWhileStopped: boolean = false): Promise<void> {
 
         // we won't rely on the cascading promises of the connection since we want to continually be available to receive messages
         const communicationCustodian: Deferred<void> = new Deferred<void>();
@@ -405,7 +406,7 @@ export class DialogServiceAdapter extends ServiceRecognizerBase {
                     return;
                 }
 
-                const connection: IConnection = await this.fetchConnection();
+                const connection: IConnection = await this.fetchConnection(allowConnectionWhileStopped);
                 const message: ConnectionMessage = await connection.read();
 
                 if (!message) {
@@ -531,12 +532,12 @@ export class DialogServiceAdapter extends ServiceRecognizerBase {
         return communicationCustodian.promise;
     }
 
-    private async startMessageLoop(): Promise<void> {
+    private async startMessageLoop(allowConnectionWhileStopped: boolean = false): Promise<void> {
 
         this.terminateMessageLoop = false;
 
         try {
-            await this.receiveDialogMessageOverride();
+            await this.receiveDialogMessageOverride(allowConnectionWhileStopped);
         } catch (error) {
             await this.cancelRecognition(this.privRequestSession.sessionId, this.privRequestSession.requestId, CancellationReason.Error, CancellationErrorCode.RuntimeError, error as string);
         }

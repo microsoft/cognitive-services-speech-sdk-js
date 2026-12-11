@@ -263,7 +263,9 @@ export class WebsocketMessageAdapter {
                     sendStatusDeferral: messageSendStatusDeferral,
                 });
             }, (error: string): void => {
-                messageSendDeferral.reject(`Error formatting the message. ${error}`);
+                const errorMessage: string = `Error formatting the message. ${error}`;
+                messageSendDeferral.reject(errorMessage);
+                messageSendStatusDeferral.reject(errorMessage);
             });
 
         return messageSendStatusDeferral.promise;

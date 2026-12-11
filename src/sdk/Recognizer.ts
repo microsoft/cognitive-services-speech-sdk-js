@@ -37,6 +37,7 @@ import {
  */
 export abstract class Recognizer {
     private privDisposed: boolean;
+    private privStopPromise: Promise<void>;
     protected audioConfig: AudioConfig;
     protected privReco: ServiceRecognizerBase;
     protected privProperties: PropertyCollection;
@@ -205,7 +206,8 @@ export abstract class Recognizer {
         const ret: Deferred<SpeechRecognitionResult> = new Deferred<SpeechRecognitionResult>();
 
         await this.implRecognizerStop();
-        await this.privReco.recognize(recognitionMode, ret.resolve, ret.reject);
+        // Stop can settle the result while startup is still waiting for authentication.
+        void this.privReco.recognize(recognitionMode, ret.resolve, ret.reject).catch(ret.reject);
         const result: SpeechRecognitionResult = await ret.promise;
         await this.implRecognizerStop();
 
@@ -225,7 +227,16 @@ export abstract class Recognizer {
         await this.implRecognizerStop();
     }
 
-    protected async implRecognizerStop(): Promise<void> {
+    protected implRecognizerStop(): Promise<void> {
+        if (this.privStopPromise === undefined) {
+            this.privStopPromise = this.implRecognizerStopImpl().finally((): void => {
+                this.privStopPromise = undefined;
+            });
+        }
+        return this.privStopPromise;
+    }
+
+    private async implRecognizerStopImpl(): Promise<void> {
         if (this.privReco) {
             // Get timeout property - undefined/empty means no timeout (existing behavior)
             const timeoutProperty = this.privProperties.getProperty(

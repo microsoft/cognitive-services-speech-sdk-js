@@ -8,6 +8,7 @@ import {
 } from "../src/common.browser/Exports";
 import {
     ConnectionErrorEvent,
+    Deferred,
     Events,
     IDetachable,
     PlatformEvent
@@ -549,9 +550,10 @@ test("testAudioMessagesSent", (done: jest.DoneCallback): void => {
     });
 }, 10000);
 
-test("testModifySpeechContext", (done: jest.DoneCallback): void => {
+test("testModifySpeechContext", async (): Promise<void> => {
     // eslint-disable-next-line no-console
     console.info("Name: testModifySpeechContext");
+    const done: Deferred<void> = new Deferred<void>();
 
     const s: sdk.SpeechConfig = BuildSpeechConfig();
     objsToClose.push(s);
@@ -563,16 +565,17 @@ test("testModifySpeechContext", (done: jest.DoneCallback): void => {
 
     const con: sdk.Connection = sdk.Connection.fromRecognizer(r);
     con.setMessageProperty("speech.context", "RandomName", "RandomValue");
+    let contextValidated: boolean = false;
 
     con.messageSent = (args: sdk.ConnectionMessageEventArgs): void => {
         if (args.message.path === "speech.context" && args.message.isTextMessage) {
-            const message: SpeechContext = JSON.parse(args.message.TextMessage) as SpeechContext;
             try {
+                const message: SpeechContext = JSON.parse(args.message.TextMessage) as SpeechContext;
                 expect(message["RandomName"]).toEqual("RandomValue");
                 expect(args.message.TextMessage).toContain("Some phrase"); // make sure it's not overwritten...
-                done();
+                contextValidated = true;
             } catch (error) {
-                done(error);
+                done.reject(error as string);
             }
         }
     };
@@ -584,22 +587,26 @@ test("testModifySpeechContext", (done: jest.DoneCallback): void => {
         try {
             expect(e.errorDetails).toBeUndefined();
         } catch (error) {
-            done(error);
+            done.reject(error as string);
         }
     };
 
     r.recognizeOnceAsync((result: sdk.SpeechRecognitionResult): void => {
         try {
+            expect(contextValidated).toEqual(true);
             expect(result).not.toBeUndefined();
             expect(result.text).toEqual(Settings.WaveFileText);
             expect(result.properties).not.toBeUndefined();
             expect(result.properties.getProperty(sdk.PropertyId.SpeechServiceResponse_JsonResult)).not.toBeUndefined();
+            done.resolve();
         } catch (error) {
-            done(error);
+            done.reject(error as string);
         }
     }, (error: string): void => {
-        done(error);
+        done.reject(error);
     });
+
+    await done.promise;
 }, 10000);
 
 test("testModifySynthesisContext", (done: jest.DoneCallback): void => {

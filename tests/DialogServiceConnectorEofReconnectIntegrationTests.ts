@@ -2,7 +2,7 @@
 // Licensed under the MIT license.
 
 import * as sdk from "../microsoft.cognitiveservices.speech.sdk";
-import { AudioTurn, EofTestService, pcmInput, PeerConnection, PeerMessage, simulatedText, testIfNode, wavInput } from "./EofReconnectTestUtils";
+import { AudioTurn, callbackPromise, EofTestService, pcmInput, PeerConnection, PeerMessage, simulatedText, testIfNode, wavInput } from "./EofReconnectTestUtils";
 
 type Handler = "installed" | "absent" | "throwing";
 type Boundary = "normal" | "before-turn-start" | "mid-audio" | "after-eof";
@@ -13,6 +13,38 @@ interface DialogScenario {
 }
 
 describe("DialogServiceConnector EOF interruption integration", (): void => {
+    testIfNode("preserves explicit dialog connection and activity after disconnect", async (): Promise<void> => {
+        const service: EofTestService = new EofTestService("dialog-explicit-reconnect", pcmInput());
+        service.onMessage = (peer: PeerConnection, message: PeerMessage): void => {
+            if (message.path === "agent") {
+                peer.send("custom.reply", {}, "00000000000000000000000000000001");
+            }
+        };
+        await service.run(async (): Promise<void> => {
+            const config = sdk.BotFrameworkConfig.fromEndpoint(service.endpoint, "loopback-dummy-key-not-a-secret");
+            const stream = sdk.AudioInputStream.createPushStream();
+            const audio = sdk.AudioConfig.fromStreamInput(stream);
+            service.resources.push(stream, audio, config);
+            const connector = new sdk.DialogServiceConnector(config, audio);
+            service.clients.push(connector);
+            const connection = sdk.Connection.fromRecognizer(connector);
+            let responses: number = 0;
+            connection.receivedServiceMessage = (): void => {
+                responses++;
+            };
+
+            await callbackPromise((done: () => void, error: (message: string) => void): void => connection.closeConnection(done, error));
+            await callbackPromise((done: () => void, error: (message: string) => void): void => connector.connect(done, error));
+            await callbackPromise((done: () => void, error: (message: string) => void): void =>
+                connector.sendActivityAsync(JSON.stringify({ type: "message", text: "hello" }), done, error));
+            await service.until((): boolean => responses === 1, "Explicit dialog connection did not process the service response");
+
+            expect(service.connections).toHaveLength(1);
+            expect(responses).toBe(1);
+            expect(service.connections[0].paths).toContain("agent");
+        });
+    });
+
     const cases: DialogScenario[] = [];
     for (const boundary of ["normal", "before-turn-start", "mid-audio", "after-eof"] as const) {
         for (const handler of ["installed", "absent", "throwing"] as const) {
