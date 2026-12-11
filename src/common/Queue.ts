@@ -22,7 +22,7 @@ enum SubscriberType {
 }
 
 export class Queue<TItem> implements IQueue<TItem> {
-    private privPromiseStore: List<Promise<TItem>> = new List<Promise<TItem>>();
+    private privPendingItemProcessor: (pendingItemInQueue: TItem) => void;
     private privList: List<TItem>;
     private privDetachables: IDetachable[];
     private privSubscribers: List<{ type: SubscriberType; deferral: Deferred<TItem> }>;
@@ -45,7 +45,11 @@ export class Queue<TItem> implements IQueue<TItem> {
     public enqueueFromPromise(promise: Promise<TItem>): void {
         this.throwIfDispose();
         promise.then((val: TItem): void => {
-            this.privList.add(val);
+            if (this.isDisposed()) {
+                this.privPendingItemProcessor?.(val);
+            } else {
+                this.privList.add(val);
+            }
         // eslint-disable-next-line @typescript-eslint/no-empty-function
         }, (): void => { });
     }
@@ -110,6 +114,7 @@ export class Queue<TItem> implements IQueue<TItem> {
         if (!this.isDisposed() && !this.privIsDisposing) {
             this.privDisposeReason = reason;
             this.privIsDisposing = true;
+            this.privPendingItemProcessor = pendingItemProcessor;
 
             const subs = this.privSubscribers;
             if (subs) {
@@ -138,22 +143,14 @@ export class Queue<TItem> implements IQueue<TItem> {
                 await detachable.detach();
             }
 
-            if (this.privPromiseStore.length() > 0 && pendingItemProcessor) {
-                const promiseArray: Promise<TItem>[] = [];
-
-                this.privPromiseStore.toArray().forEach((wrapper: Promise<TItem>): void => {
-                    promiseArray.push(wrapper);
-                });
-                return Promise.all(promiseArray).finally((): void => {
-                    this.privSubscribers = null;
+            this.privSubscribers = null;
+            try {
+                if (pendingItemProcessor) {
                     this.privList.forEach((item: TItem): void => {
                         pendingItemProcessor(item);
                     });
-                    this.privList = null;
-                    return;
-                }).then<void>();
-            } else {
-                this.privSubscribers = null;
+                }
+            } finally {
                 this.privList = null;
             }
         }

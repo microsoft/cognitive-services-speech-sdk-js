@@ -28,6 +28,11 @@ interface TerminalScenario {
     boundary: "eof" | "replacement-opening";
 }
 
+interface SingleShotShutdownScenario {
+    retryCount: number | "default";
+    finalPhrase: boolean;
+}
+
 const configFor = (service: EofTestService): sdk.SpeechConfig => {
     const config: sdk.SpeechConfig = sdk.SpeechConfig.fromEndpoint(service.endpoint, "loopback-dummy-key-not-a-secret");
     config.speechRecognitionLanguage = "en-US";
@@ -433,6 +438,83 @@ describe("SpeechRecognizer EOF reconnect integration", (): void => {
             });
         });
     });
+
+    testIfNode.each<SingleShotShutdownScenario>([
+        { retryCount: "default", finalPhrase: false },
+        { retryCount: 0, finalPhrase: false },
+        { retryCount: 0, finalPhrase: true }
+    ])("completes single-shot stop timeout without reconnect, retries=$retryCount, phrase=$finalPhrase",
+        async ({ retryCount, finalPhrase }: SingleShotShutdownScenario): Promise<void> => {
+            const input: Buffer = pcmInput();
+            const service = new EofTestService(`speech-single-shot-stop-${retryCount}-${finalPhrase}`, input);
+            service.onMessage = (peer: PeerConnection, message: PeerMessage): void => {
+                if (message.path === "speech.context") {
+                    peer.send("turn.start", {}, message.turn.requestId);
+                } else if (message.path === "audio" && message.body.length > 0 &&
+                    Buffer.concat(message.turn.pcm).length === input.length) {
+                    peer.send("speech.hypothesis", { Text: simulatedText, Offset: 0, Duration: 4000000 }, message.turn.requestId);
+                }
+            };
+            await service.run(async (): Promise<void> => {
+                const config = configFor(service);
+                config.setProperty(sdk.PropertyId.Recognizer_StopTimeoutMs, "100");
+                if (retryCount !== "default") {
+                    config.setProperty("SPEECH-Error-MaxRetryCount", String(retryCount));
+                }
+                const stream = sdk.AudioInputStream.createPushStream();
+                const audio = sdk.AudioConfig.fromStreamInput(stream);
+                service.resources.push(stream, audio);
+                const recognizer = new sdk.SpeechRecognizer(config, audio);
+                service.clients.push(recognizer);
+                let hypothesisReceived: boolean = false;
+                let phraseReceived: boolean = false;
+                recognizer.recognizing = (): void => {
+                    hypothesisReceived = true;
+                };
+                recognizer.recognized = (): void => {
+                    phraseReceived = true;
+                };
+                let callbacks: number = 0;
+                const results: sdk.SpeechRecognitionResult[] = [];
+                const errors: string[] = [];
+                const completed = new Promise<void>((resolve: () => void): void => {
+                    recognizer.recognizeOnceAsync((result: sdk.SpeechRecognitionResult): void => {
+                        callbacks++;
+                        results.push(result);
+                        resolve();
+                    }, (error: string): void => {
+                        callbacks++;
+                        errors.push(error);
+                        resolve();
+                    });
+                });
+                stream.write(new Uint8Array(input).buffer);
+                await service.until((): boolean => hypothesisReceived, "Single-shot turn was not processed before stop");
+                service.holdUpgrades = true;
+                const first = service.connections[0];
+                if (finalPhrase) {
+                    first.send("speech.phrase", {
+                        RecognitionStatus: "Success", DisplayText: simulatedText, Offset: 0, Duration: 4000000
+                    }, first.turns[0].requestId);
+                    await service.until((): boolean => phraseReceived, "Final phrase was not processed before stop");
+                }
+
+                await expect(within(stop(recognizer), "Single-shot stop did not settle", 2000))
+                    .rejects.toThrow("Stop operation timed out after 100ms");
+                await within(completed, "Single-shot callback did not settle after stop", 2000);
+                await within(service.closeClient(recognizer), "Close waited for an unwanted replacement", 2000);
+                await service.until((): boolean => first.socket.readyState === WebSocket.CLOSED, "Original transport did not close");
+
+                expect(callbacks).toBe(1);
+                expect(results).toEqual([]);
+                expect(errors).toEqual([expect.stringContaining("Stop operation timed out after 100ms")]);
+                expect(service.connections).toHaveLength(1);
+                expect(service.heldUpgrades).toHaveLength(0);
+                expect(first.turns[0].headers).toBe(1);
+                expect(first.turns[0].eofs).toBeGreaterThanOrEqual(1);
+                expect(Buffer.concat(first.turns[0].pcm)).toEqual(input);
+            });
+        });
 
     testIfNode("closes after stop times out without turn.end", async (): Promise<void> => {
         const input: Buffer = pcmInput();

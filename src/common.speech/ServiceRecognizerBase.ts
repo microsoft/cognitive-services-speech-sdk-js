@@ -82,7 +82,7 @@ export abstract class ServiceRecognizerBase implements IDisposable {
     private privConnectionFactory: IConnectionFactory;
 
     // A promise for a configured connection.
-    // Do not consume directly, call fetchConnection instead.
+    // Final audio uses this cache during shutdown; other callers use fetchConnection.
     private privConnectionConfigurationPromise?: Promise<IConnection> = undefined;
 
     // A promise for a connection, but one that has not had the speech context sent yet.
@@ -92,6 +92,7 @@ export abstract class ServiceRecognizerBase implements IDisposable {
     private privIsDisposed: boolean;
     private privAudioUploadWait: Deferred<void>;
     private privStopPromise: Promise<void>;
+    private privStopRequested: boolean = false;
     private privMustReportEndOfStream: boolean;
     private privConnectionEvents: EventSource<ConnectionEvent>;
     private privServiceEvents: EventSource<ServiceEvent>;
@@ -564,6 +565,7 @@ export abstract class ServiceRecognizerBase implements IDisposable {
     }
 
     public async dispose(reason?: string): Promise<void> {
+        this.privStopRequested = true;
         this.privIsDisposed = true;
         this.privAudioUploadWait?.resolve();
         if (this.privConnectionPromise !== undefined) {
@@ -597,6 +599,7 @@ export abstract class ServiceRecognizerBase implements IDisposable {
         errorCallBack: (e: string) => void,
     ): Promise<void> {
 
+        this.privStopRequested = false;
         if (this.recognizeOverride !== undefined) {
             await this.recognizeOverride(recoMode, successCallback, errorCallBack);
             return;
@@ -638,6 +641,7 @@ export abstract class ServiceRecognizerBase implements IDisposable {
         this.privErrorCallback = errorCallBack;
 
         this.privRequestSession.startNewRecognition();
+        const recogNumber: number = this.privRequestSession.recogNumber;
         this.privAudioUploadWait?.resolve();
         this.privCommitSender.reset("start of a new recognition");
         this.privRequestSession.listenForServiceTelemetry(this.privAudioSource.events);
@@ -667,14 +671,21 @@ export abstract class ServiceRecognizerBase implements IDisposable {
             this.privRecognizerConfig.SpeechServiceConfig.Context.audio = { source: deviceInfo };
 
         } catch (error) {
-            await this.privRequestSession.onStopRecognizing();
+            if (this.canCreateConnection(recogNumber, false)) {
+                await this.privRequestSession.onStopRecognizing();
+            }
             throw error;
         }
 
         try {
             await conPromise;
         } catch (error) {
-            await this.cancelRecognitionLocal(CancellationReason.Error, CancellationErrorCode.ConnectionFailure, error as string);
+            if (this.canCreateConnection(recogNumber, false)) {
+                await this.cancelRecognitionLocal(CancellationReason.Error, CancellationErrorCode.ConnectionFailure, error as string);
+            }
+            return;
+        }
+        if (!this.canCreateConnection(recogNumber, false)) {
             return;
         }
 
@@ -688,18 +699,28 @@ export abstract class ServiceRecognizerBase implements IDisposable {
         const audioSendPromise = this.sendAudio(audioNode);
 
         audioSendPromise.catch(async (error: string): Promise<void> => {
-            await this.cancelRecognitionLocal(CancellationReason.Error, CancellationErrorCode.RuntimeError, error);
+            if (this.canCreateConnection(recogNumber, false)) {
+                await this.cancelRecognitionLocal(CancellationReason.Error, CancellationErrorCode.RuntimeError, error);
+            }
         });
 
         return;
     }
 
     public stopRecognizing(): Promise<void> {
+        this.privStopRequested = true;
         if (this.privStopPromise === undefined) {
             // sessionStopped can restart recognition before stop cleanup completes.
             // Every caller must wait for that cleanup before starting another session.
             this.privStopPromise = this.stopRecognizingImpl().finally((): void => {
-                this.privStopPromise = undefined;
+                try {
+                    if (!!this.privSuccessCallback) {
+                        this.cancelRecognition(this.privRequestSession.sessionId, this.privRequestSession.requestId,
+                            CancellationReason.EndOfStream, CancellationErrorCode.NoError, undefined);
+                    }
+                } finally {
+                    this.privStopPromise = undefined;
+                }
             });
         }
         return this.privStopPromise;
@@ -745,12 +766,12 @@ export abstract class ServiceRecognizerBase implements IDisposable {
     }
 
     public async connect(): Promise<void> {
-        await this.connectImpl();
+        await this.connectImpl(true);
         return Promise.resolve();
     }
 
     public connectAsync(cb?: (result?: any) => void, err?: (result?: any) => void): void {
-        this.connectImpl().then((): void => {
+        this.connectImpl(true).then((): void => {
             try {
                 if (!!cb) {
                     cb();
@@ -774,6 +795,7 @@ export abstract class ServiceRecognizerBase implements IDisposable {
     protected disconnectOverride: () => Promise<void> = undefined;
 
     public async disconnect(): Promise<void> {
+        this.privStopRequested = true;
         await this.cancelRecognitionLocal(CancellationReason.Error,
             CancellationErrorCode.NoError,
             "Disconnecting");
@@ -807,7 +829,7 @@ export abstract class ServiceRecognizerBase implements IDisposable {
         const type: MessageType = typeof payload === "string" ? MessageType.Text : MessageType.Binary;
         const contentType: string = typeof payload === "string" ? "application/json" : "";
 
-        const connection: IConnection = await this.fetchConnection();
+        const connection: IConnection = await this.fetchConnection(true);
         return connection.send(new SpeechConnectionMessage(type, path, this.privRequestSession.requestId, contentType, payload));
     }
 
@@ -870,7 +892,8 @@ export abstract class ServiceRecognizerBase implements IDisposable {
         errorCode: CancellationErrorCode,
         error: string): Promise<void> {
 
-        if (!!this.privRequestSession.isRecognizing) {
+        if (!!this.privRequestSession.isRecognizing || !!this.privSuccessCallback) {
+            this.privStopRequested = true;
             await this.privRequestSession.onStopRecognizing();
             this.privAudioUploadWait?.resolve();
 
@@ -902,6 +925,11 @@ export abstract class ServiceRecognizerBase implements IDisposable {
                 }
                 message = await connection.read();
             } catch (error) {
+                if (!this.privIsDisposed && this.privStopRequested &&
+                    this.privRequestSession.recogNumber === recogNumber) {
+                    this.privRequestSession.onDisconnected();
+                    return;
+                }
                 if (connection !== undefined) {
                     return this.recoverReceiveMessage(connection, recogNumber, error);
                 }
@@ -922,6 +950,10 @@ export abstract class ServiceRecognizerBase implements IDisposable {
 
             // indicates we are draining the queue and it came with no message;
             if (!message) {
+                if (this.privStopRequested) {
+                    this.privRequestSession.onDisconnected();
+                    return;
+                }
                 return this.receiveMessage();
             }
 
@@ -1030,15 +1062,18 @@ export abstract class ServiceRecognizerBase implements IDisposable {
                 return this.receiveMessage();
             }
         } catch (error) {
-            if (!this.privIsDisposed && this.privRequestSession.isRecognizing &&
-                this.privRequestSession.recogNumber === recogNumber) {
-                await this.cancelRecognitionLocal(CancellationReason.Error, CancellationErrorCode.RuntimeError, String(error));
+            if (!this.privIsDisposed && this.privRequestSession.recogNumber === recogNumber) {
+                if (this.privStopRequested) {
+                    this.privRequestSession.onDisconnected();
+                } else if (this.privRequestSession.isRecognizing) {
+                    await this.cancelRecognitionLocal(CancellationReason.Error, CancellationErrorCode.RuntimeError, String(error));
+                }
             }
         }
     }
 
     private async recoverReceiveMessage(connection: IConnection, recogNumber: number, error: unknown): Promise<void> {
-        const isCurrent = (): boolean => !this.privIsDisposed && this.privRequestSession.isRecognizing &&
+        const isCurrent = (): boolean => !this.privIsDisposed && !this.privStopRequested && this.privRequestSession.isRecognizing &&
             this.privRequestSession.recogNumber === recogNumber;
         if (!isCurrent()) {
             return;
@@ -1224,30 +1259,45 @@ export abstract class ServiceRecognizerBase implements IDisposable {
         this.privCommitSender.onCommitRead(connection, marker.token, marker.channelId, offsetBytes);
     }
 
-    protected postConnectImplOverride: (connection: Promise<IConnection>) => Promise<IConnection> = undefined;
+    protected postConnectImplOverride: (connection: Promise<IConnection>, allowConnectionWhileStopped?: boolean) => Promise<IConnection> = undefined;
 
-    private reconnect(connectionPromise: Promise<IConnection>): Promise<IConnection> {
+    private canCreateConnection(recogNumber: number, allowConnectionWhileStopped: boolean): boolean {
+        return !this.privIsDisposed &&
+            (allowConnectionWhileStopped || (!this.privStopRequested && this.privRequestSession.recogNumber === recogNumber));
+    }
+
+    private reconnect(connectionPromise: Promise<IConnection>, recogNumber: number, allowConnectionWhileStopped: boolean): Promise<IConnection> {
+        if (!this.canCreateConnection(recogNumber, allowConnectionWhileStopped)) {
+            return Promise.reject(new Error("Recognition has stopped"));
+        }
         if (this.privConnectionPromise !== connectionPromise) {
-            return this.connectImpl();
+            return this.connectImpl(allowConnectionWhileStopped);
         }
         this.privConnectionId = null;
         this.privConnectionPromise = undefined;
-        return this.connectImpl();
+        return this.connectImpl(allowConnectionWhileStopped);
     }
 
     // Establishes a websocket connection to the end point.
-    protected connectImpl(): Promise<IConnection> {
+    protected connectImpl(allowConnectionWhileStopped: boolean = false): Promise<IConnection> {
+        const recogNumber: number = this.privRequestSession.recogNumber;
         if (this.privConnectionPromise !== undefined) {
             const connectionPromise: Promise<IConnection> = this.privConnectionPromise;
             return connectionPromise.then((connection: IConnection): IConnection | Promise<IConnection> => {
+                if (this.privIsDisposed || (!allowConnectionWhileStopped && this.privRequestSession.recogNumber !== recogNumber)) {
+                    throw new Error("Recognition has stopped");
+                }
                 if (connection.state() === ConnectionState.Disconnected) {
-                    return this.reconnect(connectionPromise);
+                    return this.reconnect(connectionPromise, recogNumber, allowConnectionWhileStopped);
                 }
                 return connection;
-            }, (): Promise<IConnection> => this.reconnect(connectionPromise));
+            }, (): Promise<IConnection> => this.reconnect(connectionPromise, recogNumber, allowConnectionWhileStopped));
         }
 
-        this.privConnectionPromise = this.retryableConnect();
+        if (!this.canCreateConnection(recogNumber, allowConnectionWhileStopped)) {
+            return Promise.reject(new Error("Recognition has stopped"));
+        }
+        this.privConnectionPromise = this.retryableConnect(recogNumber, allowConnectionWhileStopped);
 
         // Attach an empty handler to allow the promise to run in the background while
         // other startup events happen. It'll eventually be awaited on.
@@ -1255,7 +1305,7 @@ export abstract class ServiceRecognizerBase implements IDisposable {
         this.privConnectionPromise.catch((): void => { });
 
         if (this.postConnectImplOverride !== undefined) {
-            return this.postConnectImplOverride(this.privConnectionPromise);
+            return this.postConnectImplOverride(this.privConnectionPromise, allowConnectionWhileStopped);
         }
 
         return this.privConnectionPromise;
@@ -1299,26 +1349,39 @@ export abstract class ServiceRecognizerBase implements IDisposable {
         return;
     }
 
-    protected async fetchConnection(): Promise<IConnection> {
+    protected async fetchConnection(allowConnectionWhileStopped: boolean = false): Promise<IConnection> {
+        const recogNumber: number = this.privRequestSession.recogNumber;
         if (this.privConnectionConfigurationPromise !== undefined) {
             const configurationPromise: Promise<IConnection> = this.privConnectionConfigurationPromise;
             return configurationPromise.then((connection: IConnection): IConnection | Promise<IConnection> => {
+                if (this.privIsDisposed || (!allowConnectionWhileStopped && this.privRequestSession.recogNumber !== recogNumber)) {
+                    throw new Error("Recognition has stopped");
+                }
                 if (connection.state() === ConnectionState.Disconnected) {
+                    if (!this.canCreateConnection(recogNumber, allowConnectionWhileStopped)) {
+                        throw new Error("Recognition has stopped");
+                    }
                     if (this.privConnectionConfigurationPromise === configurationPromise) {
                         this.privConnectionConfigurationPromise = undefined;
                     }
-                    return this.fetchConnection();
+                    return this.fetchConnection(allowConnectionWhileStopped);
                 }
                 return connection;
-            }, (): Promise<IConnection> => {
+            }, (error: unknown): Promise<IConnection> => {
+                if (!this.canCreateConnection(recogNumber, allowConnectionWhileStopped)) {
+                    return Promise.reject(error);
+                }
                 if (this.privConnectionConfigurationPromise === configurationPromise) {
                     this.privConnectionConfigurationPromise = undefined;
                 }
-                return this.fetchConnection();
+                return this.fetchConnection(allowConnectionWhileStopped);
             });
         }
 
-        this.privConnectionConfigurationPromise = this.configureConnection();
+        if (!this.canCreateConnection(recogNumber, allowConnectionWhileStopped)) {
+            throw new Error("Recognition has stopped");
+        }
+        this.privConnectionConfigurationPromise = this.configureConnection(allowConnectionWhileStopped);
         return await this.privConnectionConfigurationPromise;
     }
 
@@ -1350,7 +1413,7 @@ export abstract class ServiceRecognizerBase implements IDisposable {
         };
 
         const readAndUploadCycle = async (): Promise<void> => {
-            // If speech is done, stop sending audio.
+            // Drain buffered audio during turnOff; fetchConnection cannot reconnect after stop.
             if (!this.privIsDisposed &&
                 this.privRequestSession.isRecognizing &&
                 this.privRequestSession.recogNumber === startRecogNumber) {
@@ -1410,13 +1473,13 @@ export abstract class ServiceRecognizerBase implements IDisposable {
                 }
 
                 // Are we still alive?
-                if (!this.privIsDisposed &&
+                if (!this.privIsDisposed && (payload !== null || !this.privStopRequested) &&
                     this.privRequestSession.isRecognizing &&
                     this.privRequestSession.recogNumber === startRecogNumber) {
                     if (payload === null && !this.privIsLiveAudio) {
                         this.privRequestSession.onSpeechEnded();
                         const sendPromise: Promise<void> = Promise.resolve().then((): Promise<void> => {
-                            if (this.privIsDisposed || !this.privRequestSession.isRecognizing ||
+                            if (this.privIsDisposed || this.privStopRequested || !this.privRequestSession.isRecognizing ||
                                 this.privRequestSession.recogNumber !== startRecogNumber) {
                                 return;
                             }
@@ -1432,7 +1495,7 @@ export abstract class ServiceRecognizerBase implements IDisposable {
                     ).catch((): void => {
                         // EOF does not complete recognition: a failed transport must still replay
                         // the unacknowledged audio and EOF on its replacement connection.
-                        if (this.privRequestSession.recogNumber === startRecogNumber &&
+                        if (!this.privStopRequested && this.privRequestSession.recogNumber === startRecogNumber &&
                             !this.privRequestSession.isSpeechEnded) {
                             // eslint-disable-next-line @typescript-eslint/no-empty-function
                             this.privRequestSession.onServiceTurnEndResponse(this.privRecognizerConfig.isContinuousRecognition).catch((): void => { });
@@ -1478,6 +1541,7 @@ export abstract class ServiceRecognizerBase implements IDisposable {
             // A close or terminal lifecycle transition may precede listener registration.
             if (connection.state() !== ConnectionState.Connected ||
                 this.privIsDisposed ||
+                this.privStopRequested ||
                 !this.privRequestSession.isRecognizing ||
                 this.privRequestSession.recogNumber !== recogNumber) {
                 wakeup.resolve();
@@ -1493,7 +1557,7 @@ export abstract class ServiceRecognizerBase implements IDisposable {
     }
 
     private async recoverFromConnectionFailure(connection: IConnection, recogNumber: number, error: unknown, stopped: Promise<void>, failureDescription: string): Promise<void> {
-        const isCurrent = (): boolean => !this.privIsDisposed && this.privRequestSession.isRecognizing &&
+        const isCurrent = (): boolean => !this.privIsDisposed && !this.privStopRequested && this.privRequestSession.isRecognizing &&
             this.privRequestSession.recogNumber === recogNumber;
         if (!isCurrent() || connection.state() === ConnectionState.Disconnected) {
             return;
@@ -1526,7 +1590,7 @@ export abstract class ServiceRecognizerBase implements IDisposable {
         }
     }
 
-    private async retryableConnect(): Promise<IConnection> {
+    private async retryableConnect(recogNumber: number, allowConnectionWhileStopped: boolean): Promise<IConnection> {
         let isUnAuthorized: boolean = false;
 
         this.privAuthFetchEventId = createNoDashGuid();
@@ -1538,17 +1602,30 @@ export abstract class ServiceRecognizerBase implements IDisposable {
         let lastReason: string = "";
 
         while (this.privRequestSession.numConnectionAttempts <= this.privRecognizerConfig.maxRetryCount) {
+            if (!this.canCreateConnection(recogNumber, allowConnectionWhileStopped)) {
+                throw new Error("Recognition has stopped");
+            }
             this.privRequestSession.onRetryConnection();
 
             // Get the auth information for the connection. This is a bit of overkill for the current API surface, but leaving the plumbing in place to be able to raise a developer-customer
             // facing event when a connection fails to let them try and provide new auth information.
             const authPromise = isUnAuthorized ? this.privAuthentication.fetchOnExpiry(this.privAuthFetchEventId) : this.privAuthentication.fetch(this.privAuthFetchEventId);
             const auth: AuthInfo = await authPromise;
+            if (!this.canCreateConnection(recogNumber, allowConnectionWhileStopped)) {
+                throw new Error("Recognition has stopped");
+            }
 
             await this.privRequestSession.onAuthCompleted(false);
+            if (!this.canCreateConnection(recogNumber, allowConnectionWhileStopped)) {
+                throw new Error("Recognition has stopped");
+            }
 
             // Create the connection
             const connection: IConnection = await this.privConnectionFactory.create(this.privRecognizerConfig, auth, this.privConnectionId);
+            if (!this.canCreateConnection(recogNumber, allowConnectionWhileStopped)) {
+                await connection.dispose();
+                throw new Error("Recognition has stopped");
+            }
             // Attach the telemetry handlers.
             this.privRequestSession.listenForServiceTelemetry(connection.events);
 
@@ -1600,14 +1677,28 @@ export abstract class ServiceRecognizerBase implements IDisposable {
     }
 
     private async sendFinalAudio(): Promise<void> {
-        const connection: IConnection = await this.fetchConnection();
+        let connection: IConnection;
+        try {
+            connection = await this.privConnectionConfigurationPromise;
+        } catch {
+            this.privRequestSession.onDisconnected();
+            return;
+        }
+        if (connection === undefined || connection.state() !== ConnectionState.Connected) {
+            this.privRequestSession.onDisconnected();
+            return;
+        }
         await connection.send(new SpeechConnectionMessage(MessageType.Binary, "audio", this.privRequestSession.requestId, null, null, this.audioStreamId));
         return;
     }
 
     // Takes an established websocket connection to the endpoint and sends speech configuration information.
-    private async configureConnection(): Promise<IConnection> {
-        const connection: IConnection = await this.connectImpl();
+    private async configureConnection(allowConnectionWhileStopped: boolean = false): Promise<IConnection> {
+        const recogNumber: number = this.privRequestSession.recogNumber;
+        const connection: IConnection = await this.connectImpl(allowConnectionWhileStopped);
+        if (this.privIsDisposed || (!allowConnectionWhileStopped && this.privRequestSession.recogNumber !== recogNumber)) {
+            throw new Error("Recognition has stopped");
+        }
         // Inline commit: a turn on a new connection opens with its wave header. A held commit
         // is dropped; it is still pending and re-sent with the replayed audio if applicable.
         this.privCommitSender.onTurnClosed("the connection was replaced");
