@@ -27,6 +27,32 @@ npm install microsoft-cognitiveservices-speech-sdk
 * Quick-start samples for Browser: In the [Speech SDK samples repo](https://aka.ms/csspeech/samples) under quickstart/javascript/browser.
 * Other Node.js and Browser samples: In the [Speech SDK samples repo](https://aka.ms/csspeech/samples) under samples/js.
 
+## Optional external timer worker for browser CSP
+
+If your Content Security Policy blocks embedded `data:` workers and you want
+worker-backed audio-upload pacing, you can opt in to a same-origin worker
+(`worker-src 'self'`). To use this option, deploy
+`distrib/browser/timeout-worker.js` from the same SDK package version as your
+application's SDK. Serve it as JavaScript from your own origin, then configure its
+URL before constructing the recognizer. For example:
+
+```javascript
+speechConfig.setProperty(sdk.PropertyId.WebWorkerScriptUrl, "/speech-sdk/timeout-worker.js");
+const recognizer = new sdk.SpeechRecognizer(speechConfig, audioConfig);
+```
+
+Relative URLs are resolved against the document base when the recognizer is
+constructed. This timer worker is separate from the microphone AudioWorklet
+(`speech-processor.js`); configuring it does not change other features' CSP
+requirements.
+
+An omitted or empty URL retains the embedded `data:` worker. Setting
+`WebWorkerLoadType` to `"off"` overrides the URL and uses host timers; runtimes
+without Worker support also retain host timers. If an external worker fails to
+load or run, or does not acknowledge readiness within 10 seconds, recognition is
+canceled with `CancellationErrorCode.RuntimeError`. It does not silently fall back
+to embedded workers or host timers.
+
 ## Building
 
 This source code for the Cognitive Services Speech SDK (JavaScript) is available in a public [GitHub repository](https://github.com/Microsoft/cognitive-services-speech-sdk-js). You are not required to go through the build process. We create prebuilt packages tuned for your use-cases. These are updated in regular intervals.
