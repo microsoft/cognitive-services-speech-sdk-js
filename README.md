@@ -34,7 +34,7 @@ worker-backed audio-upload pacing, you can opt in to a same-origin worker
 (`worker-src 'self'`). To use this option, deploy
 `distrib/browser/timeout-worker.js` from the same SDK package version as your
 application's SDK. Serve it as JavaScript from your own origin, then configure its
-URL before constructing the recognizer:
+URL before constructing the recognizer. For example:
 
 ```javascript
 speechConfig.setProperty(sdk.PropertyId.WebWorkerScriptUrl, "/speech-sdk/timeout-worker.js");
