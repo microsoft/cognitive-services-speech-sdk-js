@@ -2,6 +2,7 @@
 .gitattributes text
 .gitignore text
 .npmignore text
+.npmrc text
 LICENSE text
 
 *.cmd text
