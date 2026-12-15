@@ -209,7 +209,7 @@ export class SpeakerAudioDestination implements IAudioDestination, IPlayer {
     }
 
     public pause(): void {
-        if (!this.privIsPaused && this.privAudio !== undefined) {
+        if (this.privAudio !== undefined) {
             this.privAudio.pause();
             this.privIsPaused = true;
         }
