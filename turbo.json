@@ -16,8 +16,12 @@
       "dependsOn": ["build:tsc"],
       "outputs": ["distrib/lib/src/common.browser/speech-processor.js"]
     },
+    "copy:timeoutworker:lib": {
+      "dependsOn": ["build:tsc"],
+      "outputs": ["distrib/lib/src/common/timeout-worker.js"]
+    },
     "build:bundle": {
-      "dependsOn": ["copy:audioworklet:lib"],
+      "dependsOn": ["copy:audioworklet:lib", "copy:timeoutworker:lib"],
       "outputs": [
         "distrib/browser/microsoft.cognitiveservices.speech.sdk.bundle.js",
         "distrib/browser/microsoft.cognitiveservices.speech.sdk.bundle.js.map",
@@ -28,8 +32,12 @@
       "dependsOn": ["build:bundle"],
       "outputs": ["distrib/browser/speech-processor.js"]
     },
+    "copy:timeoutworker:browser": {
+      "dependsOn": ["build:bundle"],
+      "outputs": ["distrib/browser/timeout-worker.js"]
+    },
     "build:compress": {
-      "dependsOn": ["copy:audioworklet:browser"],
+      "dependsOn": ["copy:audioworklet:browser", "copy:timeoutworker:browser"],
       "outputs": [
         "distrib/browser/microsoft.cognitiveservices.speech.sdk.bundle-min.js",
         "distrib/browser/microsoft.cognitiveservices.speech.sdk.bundle-min.js.map"

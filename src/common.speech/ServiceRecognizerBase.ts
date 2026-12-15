@@ -99,7 +99,7 @@ export abstract class ServiceRecognizerBase implements IDisposable {
     private privDynamicGrammar: DynamicGrammarBuilder;
     private privAgentConfig: AgentConfig;
     private privActivityTemplate: string;
-    private privSetTimeout: (cb: () => void, delay: number) => number = setTimeout;
+    private privSetTimeout: (cb: () => void, delay: number, onError?: (error: Error) => void) => number = setTimeout;
     private privAudioSource: IAudioSource;
     private privIsLiveAudio: boolean = false;
     private privAverageBytesPerMs: number = 0;
@@ -163,8 +163,9 @@ export abstract class ServiceRecognizerBase implements IDisposable {
             this.privRecognizerConfig.parameters.getProperty(PropertyId.Speech_EnableMultiChannelProcessing, "false").toLowerCase() === "true";
         this.privContinuationState = new ReconnectContinuationState();
         const webWorkerLoadType: string = this.privRecognizerConfig.parameters.getProperty(PropertyId.WebWorkerLoadType, "on").toLowerCase();
-        if (webWorkerLoadType === "on" && typeof (Blob) !== "undefined" && typeof (Worker) !== "undefined") {
-            this.privSetTimeout = Timeout.setTimeout;
+        const webWorkerScriptUrl: string = this.privRecognizerConfig.parameters.getProperty(PropertyId.WebWorkerScriptUrl, "");
+        if (webWorkerLoadType === "on" && typeof (Worker) !== "undefined" && (webWorkerScriptUrl || typeof (Blob) !== "undefined")) {
+            this.privSetTimeout = webWorkerScriptUrl ? Timeout.forScriptUrl(webWorkerScriptUrl).setTimeout : Timeout.setTimeout;
         } else {
             if (typeof window !== "undefined") {
                 // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
@@ -698,9 +699,10 @@ export abstract class ServiceRecognizerBase implements IDisposable {
         void this.receiveMessage();
         const audioSendPromise = this.sendAudio(audioNode);
 
-        audioSendPromise.catch(async (error: string): Promise<void> => {
-            if (this.canCreateConnection(recogNumber, false)) {
-                await this.cancelRecognitionLocal(CancellationReason.Error, CancellationErrorCode.RuntimeError, error);
+        audioSendPromise.catch(async (error: unknown): Promise<void> => {
+            if (this.privRequestSession.isRecognizing && this.canCreateConnection(recogNumber, false)) {
+                const message: string = error instanceof Error ? error.message : typeof error === "string" ? error : "Audio upload failed.";
+                await this.cancelRecognitionLocal(CancellationReason.Error, CancellationErrorCode.RuntimeError, message);
             }
         });
 
@@ -1653,7 +1655,8 @@ export abstract class ServiceRecognizerBase implements IDisposable {
     }
 
     private delay(delayMs: number): Promise<void> {
-        return new Promise((resolve: () => void): number => this.privSetTimeout(resolve, delayMs));
+        return new Promise<void>((resolve: () => void, reject: (error: Error) => void): number =>
+            this.privSetTimeout((): void => resolve(), delayMs, reject));
     }
 
     private writeBufferToConsole(buffer: ArrayBuffer): void {

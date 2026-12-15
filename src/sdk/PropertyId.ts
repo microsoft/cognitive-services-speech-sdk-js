@@ -615,4 +615,12 @@ export enum PropertyId {
      * @member PropertyId.SpeechSynthesis_RtfTimeoutThreshold
      */
     SpeechSynthesis_RtfTimeoutThreshold,
+
+    /**
+     * The URL of a separately deployed SDK timeout worker script.
+     * Set before constructing the recognizer. An empty URL uses the embedded worker.
+     * WebWorkerLoadType set to "off" takes precedence.
+     * @member PropertyId.WebWorkerScriptUrl
+     */
+    WebWorkerScriptUrl,
 }
