@@ -29,8 +29,10 @@ export class AutoDetectSourceLanguageConfig {
      * @member AutoDetectSourceLanguageConfig.fromOpenRange
      * @function
      * @public
-     * Only [[SpeechSynthesizer]] supports source language auto detection from open range,
-     * for [[Recognizer]], please use AutoDetectSourceLanguageConfig with specific source languages.
+     * [[SpeechSynthesizer]] and speech recognition with the Azure Transcribe Streaming model (preview) support
+     * source language auto detection from open range. For other speech recognition, use
+     * AutoDetectSourceLanguageConfig with specific source languages. For details and region availability, see
+     * https://learn.microsoft.com/azure/ai-services/speech-service/azure-transcribe-streaming-speech-sdk
      * @return {AutoDetectSourceLanguageConfig} Instance of AutoDetectSourceLanguageConfig
      * @summary Creates an instance of the AutoDetectSourceLanguageConfig with open range.
      */
