@@ -20,6 +20,8 @@ interface PronunciationAssessmentJSON {
     dimension: string;
     enableMiscue: boolean;
     enableProsodyAssessment: boolean;
+    enablePhoneticSymbols?: boolean;
+    [key: string]: unknown;
 }
 
 /**
@@ -32,6 +34,7 @@ export class PronunciationAssessmentConfig {
     private privPhonemeAlphabet: string;
     private privNBestPhonemeCount: number;
     private privEnableProsodyAssessment: boolean;
+    private privEnablePhoneticSymbols: boolean | undefined;
 
     /**
      * PronunciationAssessmentConfig constructor.
@@ -171,6 +174,22 @@ export class PronunciationAssessmentConfig {
     }
 
     /**
+     * Requests phonetic symbols where supported when set to `true`, or suppresses them when set to `false`.
+     * Set to `undefined` or `null` to clear the override and use the JSON configuration or service default.
+     * This option does not change scoring, granularity, or the phoneme alphabet.
+     * @member PronunciationAssessmentConfig.prototype.enablePhoneticSymbols
+     * @function
+     * @public
+     * @param {boolean | null | undefined} enablePhoneticSymbols - Whether to request phonetic symbols.
+     */
+    public set enablePhoneticSymbols(enablePhoneticSymbols: boolean | null | undefined) {
+        if (enablePhoneticSymbols != null && typeof enablePhoneticSymbols !== "boolean") {
+            throw new Error("enablePhoneticSymbols must be a boolean.");
+        }
+        this.privEnablePhoneticSymbols = enablePhoneticSymbols ?? undefined;
+    }
+
+    /**
      * @member PronunciationAssessmentConfig.prototype.properties
      * @function
      * @public
@@ -209,6 +228,17 @@ export class PronunciationAssessmentConfig {
         }
 
         paramsJson.enableProsodyAssessment = this.privEnableProsodyAssessment;
+
+        // Replace any FromJSON spelling of the option when the typed setting overrides it.
+        for (const key of Object.keys(paramsJson)) {
+            if (key.toLowerCase() === "enablephoneticsymbols" &&
+                (this.privEnablePhoneticSymbols !== undefined || paramsJson[key] === null)) {
+                delete paramsJson[key];
+            }
+        }
+        if (this.privEnablePhoneticSymbols !== undefined) {
+            paramsJson.enablePhoneticSymbols = this.privEnablePhoneticSymbols;
+        }
 
         // always set dimension to Comprehensive
         paramsJson.dimension = "Comprehensive";
