@@ -81,6 +81,11 @@ export interface PronunciationAssessmentOptions {
     enableProsodyAssessment?: boolean;
 
     /**
+     * Whether to request phonetic symbols where supported.
+     */
+    enablePhoneticSymbols?: boolean;
+
+    /**
      * Whether enable two pass unscripted assessment or not
      */
     enableTwoPassUnscriptedAssessment?: boolean;
