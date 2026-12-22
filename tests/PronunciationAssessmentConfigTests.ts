@@ -15,17 +15,9 @@ const defaultAssessment = {
 };
 
 describe("Pronunciation assessment phonetic symbols", (): void => {
-    test("omits the option by default and after clearing it", (): void => {
+    test("omits the option when unset", (): void => {
         const config = new sdk.PronunciationAssessmentConfig("reference");
         expect(JSON.parse(config.toJSON())).toStrictEqual(defaultAssessment);
-
-        const unsetValues: (boolean | null | undefined)[] = [undefined, null];
-        for (const value of unsetValues) {
-            config.enablePhoneticSymbols = true;
-            expect(JSON.parse(config.toJSON())).toHaveProperty("enablePhoneticSymbols", true);
-            config.enablePhoneticSymbols = value;
-            expect(JSON.parse(config.toJSON())).toStrictEqual(defaultAssessment);
-        }
     });
 
     test.each([false, true])("serializes %s without changing the other assessment settings", (enablePhoneticSymbols: boolean): void => {
@@ -49,9 +41,6 @@ describe("Pronunciation assessment phonetic symbols", (): void => {
         expect(JSON.parse(config.toJSON())).toStrictEqual({
             dimension: "Comprehensive", enablePhoneticSymbols: false, previewOption: "value",
         });
-
-        config.enablePhoneticSymbols = undefined;
-        expect(JSON.parse(config.toJSON())).toStrictEqual(json);
     });
 
     test("omits null FromJSON values without changing other options", (): void => {
@@ -62,10 +51,15 @@ describe("Pronunciation assessment phonetic symbols", (): void => {
 
     test("rejects non-boolean values from JavaScript callers", (): void => {
         const config = new sdk.PronunciationAssessmentConfig("reference");
-        expect((): void => {
-            // @ts-expect-error Simulate an untyped caller.
-            config.enablePhoneticSymbols = "false";
-        }).toThrow("enablePhoneticSymbols must be a boolean.");
+        config.enablePhoneticSymbols = true;
+        const invalidValues: unknown[] = [null, undefined, "false"];
+        for (const value of invalidValues) {
+            expect((): void => {
+                // @ts-expect-error Simulate an untyped caller.
+                config.enablePhoneticSymbols = value;
+            }).toThrow("enablePhoneticSymbols must be a boolean.");
+        }
+        expect(JSON.parse(config.toJSON())).toHaveProperty("enablePhoneticSymbols", true);
     });
 
     testIfNode.each([undefined, false, true])("sends the %s option in speech.context after applyTo",
@@ -95,7 +89,9 @@ describe("Pronunciation assessment phonetic symbols", (): void => {
                 service.clients.push(recognizer);
 
                 const config = new sdk.PronunciationAssessmentConfig("reference");
-                config.enablePhoneticSymbols = enablePhoneticSymbols;
+                if (enablePhoneticSymbols !== undefined) {
+                    config.enablePhoneticSymbols = enablePhoneticSymbols;
+                }
                 config.applyTo(recognizer);
                 const result = await new Promise<sdk.SpeechRecognitionResult>(
                     (resolve: (result: sdk.SpeechRecognitionResult) => void, reject: (error: Error) => void): void =>

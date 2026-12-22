@@ -175,18 +175,18 @@ export class PronunciationAssessmentConfig {
 
     /**
      * Requests phonetic symbols where supported when set to `true`, or suppresses them when set to `false`.
-     * Set to `undefined` or `null` to clear the override and use the JSON configuration or service default.
+     * Leave this option unset to preserve the existing behavior.
      * This option does not change scoring, granularity, or the phoneme alphabet.
      * @member PronunciationAssessmentConfig.prototype.enablePhoneticSymbols
      * @function
      * @public
-     * @param {boolean | null | undefined} enablePhoneticSymbols - Whether to request phonetic symbols.
+     * @param {boolean} enablePhoneticSymbols - Whether to request phonetic symbols.
      */
-    public set enablePhoneticSymbols(enablePhoneticSymbols: boolean | null | undefined) {
-        if (enablePhoneticSymbols != null && typeof enablePhoneticSymbols !== "boolean") {
+    public set enablePhoneticSymbols(enablePhoneticSymbols: boolean) {
+        if (typeof enablePhoneticSymbols !== "boolean") {
             throw new Error("enablePhoneticSymbols must be a boolean.");
         }
-        this.privEnablePhoneticSymbols = enablePhoneticSymbols ?? undefined;
+        this.privEnablePhoneticSymbols = enablePhoneticSymbols;
     }
 
     /**
