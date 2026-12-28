@@ -72,6 +72,15 @@ export abstract class ConnectionFactoryBase implements IConnectionFactory {
     }
 
     public static async getRedirectUrlFromEndpoint(endpoint: string, useWebSocketProtocol: boolean = true): Promise<string> {
+        const getFallbackEndpoint = (): string => {
+            const fallbackUrl: URL = new URL(endpoint);
+            fallbackUrl.protocol = "https:";
+            if (useWebSocketProtocol) {
+                fallbackUrl.protocol = "wss:";
+            }
+            return fallbackUrl.toString();
+        };
+
         // make a rest call to the endpoint to get the redirect url
         const redirectUrl: URL = new URL(endpoint);
         redirectUrl.protocol = "https:";
@@ -82,33 +91,63 @@ export abstract class ConnectionFactoryBase implements IConnectionFactory {
         const redirectedUrlString: string = redirectUrl.toString();
         Events.instance.onEvent(new ConnectionRedirectEvent("", redirectedUrlString, undefined, "ConnectionFactoryBase: redirectUrl request"));
 
-        const redirectResponse: Response = await fetch(redirectedUrlString);
+        let redirectResponse: Response;
+        try {
+            // HTTP-level redirects must not be followed: they would bypass the target validation below.
+            redirectResponse = await fetch(redirectedUrlString, { redirect: "error" });
+        } catch {
+            Events.instance.onEvent(new ConnectionRedirectEvent("", "", endpoint, "ConnectionFactoryBase: redirect discovery failed"));
+            return getFallbackEndpoint();
+        }
 
         if (redirectResponse.status !== 200) {
-            return endpoint;
+            return getFallbackEndpoint();
         }
 
-        // Fix: properly read the response text
         const redirectUrlString = await redirectResponse.text();
 
-        Events.instance.onEvent(new ConnectionRedirectEvent("", redirectUrlString, endpoint, "ConnectionFactoryBase: redirectUrlString"));
-
+        let redirectTarget: URL;
         try {
-            // Validate the URL before returning
-            const redirectUrl = new URL(redirectUrlString.trim());
-            // WebSocket callers need the ws(s) scheme; REST callers (e.g. voices/list) must keep http(s).
-            if (useWebSocketProtocol) {
-                if (redirectUrl.protocol === "https:") {
-                    redirectUrl.protocol = "wss:";
-                } else if (redirectUrl.protocol === "http:") {
-                    redirectUrl.protocol = "ws:";
-                }
-            }
-
-            return redirectUrl.toString();
-        } catch (error) {
-            return endpoint; // Return original endpoint if the redirect URL is invalid
+            redirectTarget = new URL(redirectUrlString.trim());
+        } catch {
+            Events.instance.onEvent(new ConnectionRedirectEvent("", "", endpoint, "ConnectionFactoryBase: invalid redirect target ignored"));
+            return getFallbackEndpoint();
         }
+
+        if (!ConnectionFactoryBase.isTrustedRedirectTarget(redirectTarget, redirectUrl.hostname)) {
+            Events.instance.onEvent(new ConnectionRedirectEvent("", "", endpoint, "ConnectionFactoryBase: untrusted redirect target ignored"));
+            return getFallbackEndpoint();
+        }
+
+        Events.instance.onEvent(new ConnectionRedirectEvent("", redirectTarget.toString(), endpoint, "ConnectionFactoryBase: redirectUrlString"));
+
+        // WebSocket callers need the wss scheme; REST callers (e.g. voices/list) need https.
+        redirectTarget.protocol = useWebSocketProtocol ? "wss:" : "https:";
+        return redirectTarget.toString();
+    }
+
+    private static readonly trustedRedirectHostSuffixes: string[] = [
+        ".speech.microsoft.com",
+        ".speech.azure.cn",
+        ".speech.azure.us",
+        ".cognitiveservices.azure.com",
+        ".cognitiveservices.azure.cn",
+        ".cognitiveservices.azure.us",
+    ];
+
+    private static isTrustedRedirectTarget(target: URL, originalHostname: string): boolean {
+        if (target.protocol !== "https:" && target.protocol !== "wss:") {
+            return false;
+        }
+        // An empty port means the scheme default (443).
+        if (target.username !== "" || target.password !== "" || target.port !== "") {
+            return false;
+        }
+        const hostname: string = target.hostname.toLowerCase();
+        if (hostname === originalHostname.toLowerCase()) {
+            return true;
+        }
+        return ConnectionFactoryBase.trustedRedirectHostSuffixes.some((suffix: string): boolean => hostname.endsWith(suffix));
     }
 
 }

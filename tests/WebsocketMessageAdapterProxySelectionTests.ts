@@ -113,6 +113,29 @@ describe("WebsocketMessageAdapter transport selection", (): void => {
         await openPromise;
     });
 
+    testIfNode("does not follow WebSocket redirects while forwarding credentials", async (): Promise<void> => {
+        const nodeSocket = createFakeSocket();
+        wsMock.mockImplementation(() => nodeSocket);
+
+        const adapter = new WebsocketMessageAdapter(
+            "wss://example.test/speech",
+            "connection-id",
+            formatter,
+            { HostName: "localhost", Port: 8880 } as any,
+            { Authorization: "Bearer test-token" },
+            false,
+        );
+
+        const openPromise = adapter.open();
+        const options = wsMock.mock.calls[0][1] as ws.ClientOptions;
+
+        expect(options.followRedirects).toBe(false);
+        expect(options.headers).toEqual(expect.objectContaining({ Authorization: "Bearer test-token" }));
+
+        nodeSocket.onclose({ wasClean: false, code: 1000, reason: "closed", target: nodeSocket });
+        await openPromise;
+    });
+
     testIfNode("translates proxy settings and credentials into the proxy agent", async (): Promise<void> => {
         const nodeSocket = createFakeSocket();
         wsMock.mockImplementation(() => nodeSocket);
