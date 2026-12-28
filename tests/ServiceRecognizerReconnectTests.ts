@@ -679,16 +679,19 @@ describe("Service recognizer receive recovery", (): void => {
             expect(harness.canceled).toEqual([]);
         });
 
-    test.each(["regional", "bare custom-domain"])("preserves the subscription-key handshake header on %s reconnect", async (endpointType: string): Promise<void> => {
+    test.each(["regional", "bare custom-domain", "custom port fallback"])("preserves the subscription-key handshake header on %s reconnect", async (endpointType: string): Promise<void> => {
         jest.replaceProperty(WebsocketMessageAdapter, "forceNpmWebSocket", true);
         const key = "offline-test-key";
         const region = "westus2";
         const regionalHost = `${region}.stt.speech.microsoft.com`;
         const customDomain = "speech.example.test";
-        const custom = endpointType === "bare custom-domain";
-        const target = `https://${regionalHost}/stt/speech/universal/v2?Ocp-Apim-Custom-Domain-Name=${customDomain}`;
+        const custom = endpointType !== "regional";
+        const customPort = endpointType === "custom port fallback";
+        const customAuthority = customPort ? `${customDomain}:8443` : customDomain;
+        const target = customPort ? `https://${customDomain}/stt/speech/universal/v2`
+            : `https://${regionalHost}/stt/speech/universal/v2?Ocp-Apim-Custom-Domain-Name=${customDomain}`;
         const discovery = jest.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response(target)));
-        const config = custom ? sdk.SpeechConfig.fromEndpoint(new URL(`https://${customDomain}/`), key)
+        const config = custom ? sdk.SpeechConfig.fromEndpoint(new URL(`https://${customAuthority}/`), key)
             : sdk.SpeechConfig.fromSubscription(key, region);
 
         const harness = await startRecognition("speech", "default", config);
@@ -704,8 +707,8 @@ describe("Service recognizer receive recovery", (): void => {
             expect(socket.options?.followRedirects).toBe(false);
             const url = new URL(socket.uri);
             expect(url.protocol).toBe("wss:");
-            expect(url.hostname).toBe(regionalHost);
-            expect(url.searchParams.get("Ocp-Apim-Custom-Domain-Name")).toBe(custom ? customDomain : null);
+            expect(url.host).toBe(customPort ? customAuthority : regionalHost);
+            expect(url.searchParams.get("Ocp-Apim-Custom-Domain-Name")).toBe(custom && !customPort ? customDomain : null);
         }
         expect(discovery).toHaveBeenCalledTimes(custom ? 2 : 0);
         await finishReplacementTurn(replacement);

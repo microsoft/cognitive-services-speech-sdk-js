@@ -62,6 +62,23 @@ describe("ConnectionFactoryBase.getRedirectUrlFromEndpoint", (): void => {
         expect(fetchMock.mock.calls[0][1]).toEqual(expect.objectContaining({ redirect: "error" }));
     });
 
+    test("keeps discovery and a same-authority redirect on the configured custom port", async (): Promise<void> => {
+        const discovery = jest.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response("https://speech.example.test:8443/service"));
+
+        await expect(ConnectionFactoryBase.getRedirectUrlFromEndpoint("wss://speech.example.test:8443/")).resolves.toBe("wss://speech.example.test:8443/service");
+        expect(discovery).toHaveBeenCalledWith("https://speech.example.test:8443/?GenerateRedirectResponse=true", { redirect: "error" });
+    });
+
+    test.each([
+        ["wss://westus2.stt.speech.microsoft.com:8443/", "https://westus2.stt.speech.microsoft.com/service", "https://westus2.stt.speech.microsoft.com:8443/"],
+        ["ws://speech.example.test/", "https://speech.example.test/service", "https://speech.example.test:80/"],
+    ])("rejects a same-host port change from %s", async (endpoint: string, target: string, fallback: string): Promise<void> => {
+        const discovery = jest.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(target));
+
+        await expect(ConnectionFactoryBase.getRedirectUrlFromEndpoint(endpoint, false)).resolves.toBe(fallback);
+        expect(discovery).toHaveBeenCalledWith(`${fallback}?GenerateRedirectResponse=true`, { redirect: "error" });
+    });
+
     test("uses a secure configured-host fallback when discovery fails", async (): Promise<void> => {
         globalThis.fetch = jest.fn().mockRejectedValue(new TypeError("redirect")) as never;
 
@@ -112,6 +129,9 @@ describe("ConnectionFactoryBase.getRedirectUrlFromEndpoint", (): void => {
         ["foreign host", "https://attacker.example.com/cognitiveservices/websocket/v1"],
         ["suffix spoofing", "https://evil.speech.microsoft.com.attacker.com/cognitiveservices/websocket/v1"],
         ["suffix without dot boundary", "https://evilspeech.microsoft.com/cognitiveservices/websocket/v1"],
+        ["different Cognitive Services resource", "https://other.cognitiveservices.azure.com/stt/speech/universal/v2"],
+        ["different China Cognitive Services resource", "https://other.cognitiveservices.azure.cn/stt/speech/universal/v2"],
+        ["different US government Cognitive Services resource", "https://other.cognitiveservices.azure.us/stt/speech/universal/v2"],
         ["loopback IPv4", "https://127.0.0.1/speech/recognition/interactive/cognitiveservices/v1"],
         ["loopback IPv6", "https://[::1]/speech/recognition/interactive/cognitiveservices/v1"],
         ["userinfo", "https://user:pass@eastus.tts.speech.microsoft.com/cognitiveservices/websocket/v1"],
@@ -134,9 +154,6 @@ describe("ConnectionFactoryBase.getRedirectUrlFromEndpoint", (): void => {
         ["regional Speech host", "https://eastus.stt.speech.microsoft.com/stt/speech/universal/v2"],
         ["China Speech host", "https://chinaeast2.stt.speech.azure.cn/stt/speech/universal/v2"],
         ["US government Speech host", "https://usgovvirginia.stt.speech.azure.us/stt/speech/universal/v2"],
-        ["Cognitive Services host", "https://eastus.cognitiveservices.azure.com/stt/speech/universal/v2"],
-        ["China Cognitive Services host", "https://chinaeast2.cognitiveservices.azure.cn/stt/speech/universal/v2"],
-        ["US Cognitive Services host", "https://usgovvirginia.cognitiveservices.azure.us/stt/speech/universal/v2"],
         ["explicit default port", "https://eastus.stt.speech.microsoft.com:443/stt/speech/universal/v2"],
         ["same configured host", "https://my-custom-host.example.org/stt/speech/universal/v2?x=1"],
         ["wss scheme", "wss://eastus.stt.speech.microsoft.com/stt/speech/universal/v2"],
@@ -152,5 +169,12 @@ describe("ConnectionFactoryBase.getRedirectUrlFromEndpoint", (): void => {
         expect(wsResult.protocol).toEqual("wss:");
         expect(restResult.protocol).toEqual("https:");
         expect(wsResult.host).toEqual(new URL(redirectBody).host);
+    });
+
+    test("allows a redirect within the configured Cognitive Services resource", async (): Promise<void> => {
+        const target = "https://mycustom.cognitiveservices.azure.com/voices";
+        jest.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(target));
+
+        await expect(ConnectionFactoryBase.getRedirectUrlFromEndpoint("https://mycustom.cognitiveservices.azure.com/", false)).resolves.toBe(target);
     });
 });

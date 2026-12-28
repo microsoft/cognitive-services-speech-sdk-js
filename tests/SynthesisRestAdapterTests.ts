@@ -5,6 +5,7 @@ import { RestMessageAdapter } from "../src/common.browser/Exports";
 import { ConnectionFactoryBase } from "../src/common.speech/ConnectionFactoryBase";
 import {
     AuthInfo,
+    CognitiveSubscriptionKeyAuthentication,
     IAuthentication,
     SynthesisRestAdapter,
     SynthesizerConfig,
@@ -22,11 +23,12 @@ class StubAuthentication implements IAuthentication {
     }
 }
 
-const buildAdapter = (configure: (params: PropertyCollection) => void): { adapter: SynthesisRestAdapter; requestMock: jest.Mock } => {
+const buildAdapter = (configure: (params: PropertyCollection) => void,
+    authentication: IAuthentication = new StubAuthentication()): { adapter: SynthesisRestAdapter; requestMock: jest.Mock } => {
     const params: PropertyCollection = new PropertyCollection();
     configure(params);
     const config: SynthesizerConfig = new SynthesizerConfig(null, params);
-    const adapter: SynthesisRestAdapter = new SynthesisRestAdapter(config, new StubAuthentication());
+    const adapter: SynthesisRestAdapter = new SynthesisRestAdapter(config, authentication);
 
     // Capture the URI handed to the REST layer and short-circuit the actual network call.
     const requestMock: jest.Mock = jest.fn().mockResolvedValue({ ok: true, status: 200, data: "{}", json: {} });
@@ -84,20 +86,22 @@ describe("SynthesisRestAdapter voices/list URI resolution", (): void => {
         expect(calledUri.searchParams.has("GenerateRedirectResponse")).toBe(false);
     });
 
-    test("falls back to the original host when no redirect applies to a custom endpoint", async (): Promise<void> => {
-        // getRedirectUrlFromEndpoint returns its input unchanged on a non-200 response.
-        jest.spyOn(ConnectionFactoryBase, "getRedirectUrlFromEndpoint").mockImplementation(
-            (endpoint: string): Promise<string> => Promise.resolve(endpoint));
+    test("keeps the voices request and subscription key on the configured port when discovery proposes another port", async (): Promise<void> => {
+        const host = "speech.example.test";
+        const key = "offline-voices-test-key";
+        const discovery = jest.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+            new Response(`https://${host}/tts/cognitiveservices/websocket/v1`));
 
         const { adapter, requestMock } = buildAdapter((params: PropertyCollection): void => {
-            params.setProperty(PropertyId.SpeechServiceConnection_Endpoint, "https://eastus.tts.speech.microsoft.com/");
-        });
+            params.setProperty(PropertyId.SpeechServiceConnection_Endpoint, `https://${host}:8443/`);
+        }, new CognitiveSubscriptionKeyAuthentication(key));
 
         await adapter.getVoicesList("conn-id");
 
+        expect(discovery).toHaveBeenCalledWith(`https://${host}:8443/tts/cognitiveservices/websocket/v1?GenerateRedirectResponse=true`, { redirect: "error" });
         const calledUri: URL = new URL(requestMock.mock.calls[0][1] as string);
-        expect(calledUri.host).toEqual("eastus.tts.speech.microsoft.com");
-        expect(calledUri.pathname).toEqual("/cognitiveservices/voices/list");
+        expect(calledUri.href).toBe(`https://${host}:8443/cognitiveservices/voices/list`);
+        expect(RestMessageAdapter.prototype.setHeaders).toHaveBeenCalledWith(HeaderNames.AuthKey, key);
     });
 
     test("preserves legacy behavior when the endpoint already carries a path", async (): Promise<void> => {

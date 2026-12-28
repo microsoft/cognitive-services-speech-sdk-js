@@ -72,19 +72,15 @@ export abstract class ConnectionFactoryBase implements IConnectionFactory {
     }
 
     public static async getRedirectUrlFromEndpoint(endpoint: string, useWebSocketProtocol: boolean = true): Promise<string> {
-        const getFallbackEndpoint = (): string => {
-            const fallbackUrl: URL = new URL(endpoint);
-            fallbackUrl.protocol = "https:";
-            if (useWebSocketProtocol) {
-                fallbackUrl.protocol = "wss:";
-            }
-            return fallbackUrl.toString();
-        };
+        const fallbackUrl: URL = new URL(endpoint);
+        // Preserve the effective port when changing to a TLS scheme with a different default.
+        const configuredPort: string = fallbackUrl.port || (fallbackUrl.protocol === "http:" || fallbackUrl.protocol === "ws:" ? "80" : "");
+        fallbackUrl.protocol = useWebSocketProtocol ? "wss:" : "https:";
+        fallbackUrl.port = configuredPort;
 
         // make a rest call to the endpoint to get the redirect url
-        const redirectUrl: URL = new URL(endpoint);
+        const redirectUrl: URL = new URL(fallbackUrl);
         redirectUrl.protocol = "https:";
-        redirectUrl.port = "443";
         const params: URLSearchParams = redirectUrl.searchParams;
         params.append("GenerateRedirectResponse", "true");
 
@@ -97,11 +93,11 @@ export abstract class ConnectionFactoryBase implements IConnectionFactory {
             redirectResponse = await fetch(redirectedUrlString, { redirect: "error" });
         } catch {
             Events.instance.onEvent(new ConnectionRedirectEvent("", "", endpoint, "ConnectionFactoryBase: redirect discovery failed"));
-            return getFallbackEndpoint();
+            return fallbackUrl.toString();
         }
 
         if (redirectResponse.status !== 200) {
-            return getFallbackEndpoint();
+            return fallbackUrl.toString();
         }
 
         const redirectUrlString = await redirectResponse.text();
@@ -111,12 +107,12 @@ export abstract class ConnectionFactoryBase implements IConnectionFactory {
             redirectTarget = new URL(redirectUrlString.trim());
         } catch {
             Events.instance.onEvent(new ConnectionRedirectEvent("", "", endpoint, "ConnectionFactoryBase: invalid redirect target ignored"));
-            return getFallbackEndpoint();
+            return fallbackUrl.toString();
         }
 
-        if (!ConnectionFactoryBase.isTrustedRedirectTarget(redirectTarget, redirectUrl.hostname)) {
+        if (!ConnectionFactoryBase.isTrustedRedirectTarget(redirectTarget, fallbackUrl)) {
             Events.instance.onEvent(new ConnectionRedirectEvent("", "", endpoint, "ConnectionFactoryBase: untrusted redirect target ignored"));
-            return getFallbackEndpoint();
+            return fallbackUrl.toString();
         }
 
         Events.instance.onEvent(new ConnectionRedirectEvent("", redirectTarget.toString(), endpoint, "ConnectionFactoryBase: redirectUrlString"));
@@ -130,24 +126,21 @@ export abstract class ConnectionFactoryBase implements IConnectionFactory {
         ".speech.microsoft.com",
         ".speech.azure.cn",
         ".speech.azure.us",
-        ".cognitiveservices.azure.com",
-        ".cognitiveservices.azure.cn",
-        ".cognitiveservices.azure.us",
     ];
 
-    private static isTrustedRedirectTarget(target: URL, originalHostname: string): boolean {
+    private static isTrustedRedirectTarget(target: URL, configuredEndpoint: URL): boolean {
         if (target.protocol !== "https:" && target.protocol !== "wss:") {
             return false;
         }
-        // An empty port means the scheme default (443).
-        if (target.username !== "" || target.password !== "" || target.port !== "") {
+        if (target.username !== "" || target.password !== "") {
             return false;
         }
-        const hostname: string = target.hostname.toLowerCase();
-        if (hostname === originalHostname.toLowerCase()) {
-            return true;
+        if (target.hostname === configuredEndpoint.hostname) {
+            return target.port === configuredEndpoint.port;
         }
-        return ConnectionFactoryBase.trustedRedirectHostSuffixes.some((suffix: string): boolean => hostname.endsWith(suffix));
+        // A different host must be a Speech service host on the default TLS port.
+        return target.port === "" &&
+            ConnectionFactoryBase.trustedRedirectHostSuffixes.some((suffix: string): boolean => target.hostname.endsWith(suffix));
     }
 
 }
