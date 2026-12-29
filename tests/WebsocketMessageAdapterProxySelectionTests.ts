@@ -21,6 +21,7 @@ import * as net from "net";
 import * as tls from "tls";
 import { HttpsProxyAgent } from "https-proxy-agent";
 
+import { Connection, SpeechConfig, SpeechSynthesizer } from "../microsoft.cognitiveservices.speech.sdk";
 import { WebsocketMessageAdapter } from "../src/common.browser/WebsocketMessageAdapter";
 
 const testIfNode: jest.It = (typeof window !== "undefined") ? test.skip : test;
@@ -49,6 +50,7 @@ describe("WebsocketMessageAdapter transport selection", (): void => {
     const originalWindow = (globalThis as any).window;
 
     afterEach((): void => {
+        jest.restoreAllMocks();
         jest.clearAllMocks();
         WebsocketMessageAdapter.forceNpmWebSocket = false;
         wsMock.mockReset();
@@ -111,6 +113,64 @@ describe("WebsocketMessageAdapter transport selection", (): void => {
 
         nodeSocket.onclose({ wasClean: false, code: 1000, reason: "closed", target: nodeSocket });
         await openPromise;
+    });
+
+    testIfNode("does not follow WebSocket redirects while forwarding credentials", async (): Promise<void> => {
+        const nodeSocket = createFakeSocket();
+        wsMock.mockImplementation(() => nodeSocket);
+
+        const adapter = new WebsocketMessageAdapter(
+            "wss://example.test/speech",
+            "connection-id",
+            formatter,
+            { HostName: "localhost", Port: 8880 } as any,
+            { Authorization: "Bearer test-token" },
+            false,
+        );
+
+        const openPromise = adapter.open();
+        const options = wsMock.mock.calls[0][1] as ws.ClientOptions;
+
+        expect(options.followRedirects).toBe(false);
+        expect(options.headers).toEqual(expect.objectContaining({ Authorization: "Bearer test-token" }));
+
+        nodeSocket.onclose({ wasClean: false, code: 1000, reason: "closed", target: nodeSocket });
+        await openPromise;
+    });
+
+    testIfNode("keeps the subscription key on a trusted custom-domain TTS connection", async (): Promise<void> => {
+        const key = "offline-tts-test-key";
+        const customHost = "tts.example.test";
+        const regionalHost = "westus2.tts.speech.microsoft.com";
+        const route = "/cognitiveservices/websocket/v1";
+        const discovery = jest.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected fetch"))
+            .mockResolvedValueOnce(new Response(`https://${regionalHost}${route}?Ocp-Apim-Custom-Domain-Name=${customHost}`));
+        const nodeSocket = createFakeSocket();
+        const closeEvent = { wasClean: true, code: 1000, reason: "closed", target: nodeSocket };
+        nodeSocket.close.mockImplementation((): void => queueMicrotask((): void => nodeSocket.onclose(closeEvent)));
+        wsMock.mockImplementation(() => {
+            queueMicrotask((): void => nodeSocket.onopen());
+            return nodeSocket;
+        });
+        WebsocketMessageAdapter.forceNpmWebSocket = true;
+
+        const config = SpeechConfig.fromEndpoint(new URL(`https://${customHost}/`), key);
+        const synthesizer = new SpeechSynthesizer(config, null);
+        const connection = Connection.fromSynthesizer(synthesizer);
+        try {
+            await new Promise<void>((resolve, reject) => connection.openConnection(resolve, reject));
+            expect(discovery).toHaveBeenCalledWith(`https://${customHost}/tts${route}?GenerateRedirectResponse=true`, { redirect: "error" });
+            expect(wsMock).toHaveBeenCalledTimes(1);
+            const uri = new URL(wsMock.mock.calls[0][0]);
+            const options: ws.ClientOptions = wsMock.mock.calls[0][1];
+            expect(uri.protocol).toBe("wss:");
+            expect(uri.host).toBe(regionalHost);
+            expect(uri.searchParams.get("Ocp-Apim-Custom-Domain-Name")).toBe(customHost);
+            expect(options.headers?.["Ocp-Apim-Subscription-Key"]).toBe(key);
+            expect(options.followRedirects).toBe(false);
+        } finally {
+            await new Promise<void>((resolve, reject) => synthesizer.close(resolve, reject));
+        }
     });
 
     testIfNode("translates proxy settings and credentials into the proxy agent", async (): Promise<void> => {

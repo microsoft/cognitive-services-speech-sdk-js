@@ -9,6 +9,12 @@ import { ConnectionMessage } from "../src/common/ConnectionMessage";
 import { IConnection } from "../src/common/IConnection";
 import { Deferred } from "../src/common/Promise";
 import { RawWebsocketMessage } from "../src/common/RawWebsocketMessage";
+import type { ClientOptions } from "ws";
+
+jest.mock("ws", () => ({
+    __esModule: true,
+    default: jest.fn((uri: string, options: ClientOptions): ControlledWebSocket => new ControlledWebSocket(uri, options)),
+}));
 
 type RecognizerKind = "speech" | "conversation";
 type TestRecognizer = sdk.SpeechRecognizer | sdk.ConversationTranscriber;
@@ -26,8 +32,9 @@ class ControlledWebSocket {
     public onopen: () => void;
     public onmessage: (event: { data: string | ArrayBuffer }) => void;
     public onclose: (event: { code: number; reason: string; wasClean: boolean }) => void;
+    public readonly on = jest.fn();
 
-    public constructor() {
+    public constructor(public readonly uri: string, public readonly options?: ClientOptions) {
         const index = ControlledWebSocket.instances.push(this) - 1;
         ControlledWebSocket.onCreate?.(this, index);
         queueMicrotask((): void => {
@@ -189,8 +196,8 @@ describe("Service recognizer receive recovery", (): void => {
         jest.useRealTimers();
     });
 
-    const createHarness = (kind: RecognizerKind, retryCount: number | "default" = 1): RecognitionHarness => {
-        const config = sdk.SpeechConfig.fromEndpoint(new URL("wss://localhost/speech/recognition/conversation/cognitiveservices/v1"), "offline-test-key");
+    const createHarness = (kind: RecognizerKind, retryCount: number | "default" = 1,
+        config = sdk.SpeechConfig.fromEndpoint(new URL("wss://localhost/speech/recognition/conversation/cognitiveservices/v1"), "offline-test-key")): RecognitionHarness => {
         config.speechRecognitionLanguage = "en-US";
         config.outputFormat = sdk.OutputFormat.Simple;
         config.setProperty("Recognizer_StopTimeoutMs", "100");
@@ -246,8 +253,8 @@ describe("Service recognizer receive recovery", (): void => {
         return harness;
     };
 
-    const startRecognition = async (kind: RecognizerKind, retryCount: number | "default" = 1): Promise<RecognitionHarness> => {
-        const harness = createHarness(kind, retryCount);
+    const startRecognition = async (kind: RecognizerKind, retryCount: number | "default" = 1, config?: sdk.SpeechConfig): Promise<RecognitionHarness> => {
+        const harness = createHarness(kind, retryCount, config);
         harness.stream.write(new ArrayBuffer(3200));
         await harness.start();
         await flushAsyncWork();
@@ -671,6 +678,43 @@ describe("Service recognizer receive recovery", (): void => {
             expect(ControlledWebSocket.instances).toHaveLength(1);
             expect(harness.canceled).toEqual([]);
         });
+
+    test.each(["regional", "bare custom-domain", "custom port fallback"])("preserves the subscription-key handshake header on %s reconnect", async (endpointType: string): Promise<void> => {
+        jest.replaceProperty(WebsocketMessageAdapter, "forceNpmWebSocket", true);
+        const key = "offline-test-key";
+        const region = "westus2";
+        const regionalHost = `${region}.stt.speech.microsoft.com`;
+        const customDomain = "speech.example.test";
+        const custom = endpointType !== "regional";
+        const customPort = endpointType === "custom port fallback";
+        const customAuthority = customPort ? `${customDomain}:8443` : customDomain;
+        const target = customPort ? `https://${customDomain}/stt/speech/universal/v2`
+            : `https://${regionalHost}/stt/speech/universal/v2?Ocp-Apim-Custom-Domain-Name=${customDomain}`;
+        const discovery = jest.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response(target)));
+        const config = custom ? sdk.SpeechConfig.fromEndpoint(new URL(`https://${customAuthority}/`), key)
+            : sdk.SpeechConfig.fromSubscription(key, region);
+
+        const harness = await startRecognition("speech", "default", config);
+        const first = ControlledWebSocket.instances[0];
+        expect(first.options?.headers?.["Ocp-Apim-Subscription-Key"]).toBe(key);
+
+        first.releaseClose(1012);
+        await flushAsyncWork();
+        expect(ControlledWebSocket.instances).toHaveLength(2);
+        const replacement = ControlledWebSocket.instances[1];
+        expect(replacement.options?.headers?.["Ocp-Apim-Subscription-Key"]).toBe(key);
+        for (const socket of [first, replacement]) {
+            expect(socket.options?.followRedirects).toBe(false);
+            const url = new URL(socket.uri);
+            expect(url.protocol).toBe("wss:");
+            expect(url.host).toBe(customPort ? customAuthority : regionalHost);
+            expect(url.searchParams.get("Ocp-Apim-Custom-Domain-Name")).toBe(custom && !customPort ? customDomain : null);
+        }
+        expect(discovery).toHaveBeenCalledTimes(custom ? 2 : 0);
+        await finishReplacementTurn(replacement);
+        expect(harness.results).toEqual(["after"]);
+        expect(harness.canceled).toEqual([]);
+    });
 
     test("does not open a pending reconnect after stop starts", async (): Promise<void> => {
         jest.useFakeTimers({ doNotFake: ["queueMicrotask"] });

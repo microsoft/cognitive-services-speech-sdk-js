@@ -72,43 +72,75 @@ export abstract class ConnectionFactoryBase implements IConnectionFactory {
     }
 
     public static async getRedirectUrlFromEndpoint(endpoint: string, useWebSocketProtocol: boolean = true): Promise<string> {
+        const fallbackUrl: URL = new URL(endpoint);
+        // Preserve the effective port when changing to a TLS scheme with a different default.
+        const configuredPort: string = fallbackUrl.port || (fallbackUrl.protocol === "http:" || fallbackUrl.protocol === "ws:" ? "80" : "");
+        fallbackUrl.protocol = useWebSocketProtocol ? "wss:" : "https:";
+        fallbackUrl.port = configuredPort;
+
         // make a rest call to the endpoint to get the redirect url
-        const redirectUrl: URL = new URL(endpoint);
+        const redirectUrl: URL = new URL(fallbackUrl);
         redirectUrl.protocol = "https:";
-        redirectUrl.port = "443";
         const params: URLSearchParams = redirectUrl.searchParams;
         params.append("GenerateRedirectResponse", "true");
 
         const redirectedUrlString: string = redirectUrl.toString();
         Events.instance.onEvent(new ConnectionRedirectEvent("", redirectedUrlString, undefined, "ConnectionFactoryBase: redirectUrl request"));
 
-        const redirectResponse: Response = await fetch(redirectedUrlString);
+        let redirectResponse: Response;
+        try {
+            // HTTP-level redirects must not be followed: they would bypass the target validation below.
+            redirectResponse = await fetch(redirectedUrlString, { redirect: "error" });
+        } catch {
+            Events.instance.onEvent(new ConnectionRedirectEvent("", "", endpoint, "ConnectionFactoryBase: redirect discovery failed"));
+            return fallbackUrl.toString();
+        }
 
         if (redirectResponse.status !== 200) {
-            return endpoint;
+            return fallbackUrl.toString();
         }
 
-        // Fix: properly read the response text
         const redirectUrlString = await redirectResponse.text();
 
-        Events.instance.onEvent(new ConnectionRedirectEvent("", redirectUrlString, endpoint, "ConnectionFactoryBase: redirectUrlString"));
-
+        let redirectTarget: URL;
         try {
-            // Validate the URL before returning
-            const redirectUrl = new URL(redirectUrlString.trim());
-            // WebSocket callers need the ws(s) scheme; REST callers (e.g. voices/list) must keep http(s).
-            if (useWebSocketProtocol) {
-                if (redirectUrl.protocol === "https:") {
-                    redirectUrl.protocol = "wss:";
-                } else if (redirectUrl.protocol === "http:") {
-                    redirectUrl.protocol = "ws:";
-                }
-            }
-
-            return redirectUrl.toString();
-        } catch (error) {
-            return endpoint; // Return original endpoint if the redirect URL is invalid
+            redirectTarget = new URL(redirectUrlString.trim());
+        } catch {
+            Events.instance.onEvent(new ConnectionRedirectEvent("", "", endpoint, "ConnectionFactoryBase: invalid redirect target ignored"));
+            return fallbackUrl.toString();
         }
+
+        if (!ConnectionFactoryBase.isTrustedRedirectTarget(redirectTarget, fallbackUrl)) {
+            Events.instance.onEvent(new ConnectionRedirectEvent("", "", endpoint, "ConnectionFactoryBase: untrusted redirect target ignored"));
+            return fallbackUrl.toString();
+        }
+
+        Events.instance.onEvent(new ConnectionRedirectEvent("", redirectTarget.toString(), endpoint, "ConnectionFactoryBase: redirectUrlString"));
+
+        // WebSocket callers need the wss scheme; REST callers (e.g. voices/list) need https.
+        redirectTarget.protocol = useWebSocketProtocol ? "wss:" : "https:";
+        return redirectTarget.toString();
+    }
+
+    private static readonly trustedRedirectHostSuffixes: string[] = [
+        ".speech.microsoft.com",
+        ".speech.azure.cn",
+        ".speech.azure.us",
+    ];
+
+    private static isTrustedRedirectTarget(target: URL, configuredEndpoint: URL): boolean {
+        if (target.protocol !== "https:" && target.protocol !== "wss:") {
+            return false;
+        }
+        if (target.username !== "" || target.password !== "") {
+            return false;
+        }
+        if (target.hostname === configuredEndpoint.hostname) {
+            return target.port === configuredEndpoint.port;
+        }
+        // A different host must be a Speech service host on the default TLS port.
+        return target.port === "" &&
+            ConnectionFactoryBase.trustedRedirectHostSuffixes.some((suffix: string): boolean => target.hostname.endsWith(suffix));
     }
 
 }
