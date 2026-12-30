@@ -1,11 +1,111 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT license.
 
-import { AuthInfo, RecognizerConfig } from "../src/common.speech/Exports";
+import {
+    AuthInfo,
+    CognitiveSubscriptionKeyAuthentication,
+    ConversationTranscriberConnectionFactory,
+    IConnectionFactory,
+    RecognizerConfig,
+    SpeechConnectionFactory,
+    SpeechSynthesisConnectionFactory,
+    SynthesisRestAdapter,
+    SynthesizerConfig,
+    TranscriberConnectionFactory,
+    TranslationConnectionFactory,
+} from "../src/common.speech/Exports";
 import { ConnectionFactoryBase } from "../src/common.speech/ConnectionFactoryBase";
+import { DialogConnectionFactory } from "../src/common.speech/DialogConnectorFactory";
 import { HeaderNames } from "../src/common.speech/HeaderNames";
-import { SpeechConnectionFactory } from "../src/common.speech/SpeechConnectionFactory";
-import { PropertyCollection, PropertyId } from "../src/sdk/Exports";
+import {
+    BotFrameworkConfig,
+    CustomCommandsConfig,
+    PropertyCollection,
+    PropertyId,
+    SpeechConfig,
+    SpeechConfigImpl,
+    SpeechTranslationConfig,
+} from "../src/sdk/Exports";
+
+describe("Speech region validation", (): void => {
+    const regionId = PropertyId.SpeechServiceConnection_Region;
+    const key = "offline-test-key";
+    const invalidRegion = "Invalid Speech region";
+    const auth = new AuthInfo(HeaderNames.AuthKey, key);
+
+    afterEach((): void => {
+        jest.restoreAllMocks();
+    });
+
+    test.each<[string, () => unknown]>([
+        ["SpeechConfig with a key", () => SpeechConfig.fromSubscription(key, "westus.2")],
+        ["SpeechConfig with a token", () => SpeechConfig.fromAuthorizationToken("offline-token", "westus.2")],
+        ["SpeechTranslationConfig with a key", () => SpeechTranslationConfig.fromSubscription(key, "westus.2")],
+        ["SpeechTranslationConfig with a token", () => SpeechTranslationConfig.fromAuthorizationToken("offline-token", "westus.2")],
+        ["BotFrameworkConfig with a key", () => BotFrameworkConfig.fromSubscription(key, "westus.2")],
+        ["BotFrameworkConfig with a token", () => BotFrameworkConfig.fromAuthorizationToken("offline-token", "westus.2")],
+        ["CustomCommandsConfig with a key", () => CustomCommandsConfig.fromSubscription("app-id", key, "westus.2")],
+        ["CustomCommandsConfig with a token", () => CustomCommandsConfig.fromAuthorizationToken("app-id", "offline-token", "westus.2")],
+    ])("rejects a region that is not one DNS label in %s", (_name, createConfig): void => {
+        expect(createConfig).toThrow(invalidRegion);
+    });
+
+    test.each(["/", "\\", "?", "#", "@", ":", ".", "%", " ", "\n"])(
+        "rejects a region property containing %j without changing the configured region", (character: string): void => {
+            const config = SpeechConfig.fromSubscription(key, "westus2");
+            const value = `westus2${character}`;
+            expect(() => config.setProperty(regionId, value)).toThrow(invalidRegion);
+            expect(() => config.setProperty(PropertyId[regionId], value)).toThrow(invalidRegion);
+            expect(config.region).toBe("westus2");
+        });
+
+    const propertiesWithInvalidRegion = (): PropertyCollection => {
+        const parameters = new PropertyCollection();
+        const getProperty = parameters.getProperty.bind(parameters);
+        jest.spyOn(parameters, "getProperty").mockImplementation((id, fallback): string =>
+            id === regionId ? "westus.2" : getProperty(id, fallback));
+        return parameters;
+    };
+
+    test.each<[string, IConnectionFactory]>([
+        ["recognition", new SpeechConnectionFactory()],
+        ["translation", new TranslationConnectionFactory()],
+        ["conversation transcription", new ConversationTranscriberConnectionFactory()],
+        ["legacy transcription", new TranscriberConnectionFactory()],
+        ["dialog", new DialogConnectionFactory()],
+    ])("rejects an invalid region read while constructing the %s connection", async (_name, factory): Promise<void> => {
+        const config = new RecognizerConfig(null, propertiesWithInvalidRegion());
+        await expect(Promise.resolve().then(() => factory.create(config, auth))).rejects.toThrow(invalidRegion);
+    });
+
+    test("rejects an invalid region read while constructing TTS and voices-list connections", async (): Promise<void> => {
+        const config = new SynthesizerConfig(null, propertiesWithInvalidRegion());
+        await expect(new SpeechSynthesisConnectionFactory().create(config, auth)).rejects.toThrow(invalidRegion);
+        expect(() => new SynthesisRestAdapter(config, new CognitiveSubscriptionKeyAuthentication(key))).toThrow(invalidRegion);
+    });
+
+    test.each([
+        ["WestUS2", "westus2.stt.speech.microsoft.com"],
+        ["chinaeast2", "chinaeast2.stt.speech.azure.cn"],
+        ["usgovvirginia", "usgovvirginia.stt.speech.azure.us"],
+        ["new-region-2", "new-region-2.stt.speech.microsoft.com"],
+    ])("keeps the existing regional host for %s", async (region: string, hostname: string): Promise<void> => {
+        const { properties } = SpeechConfig.fromSubscription(key, region) as SpeechConfigImpl;
+        await new SpeechConnectionFactory().create(new RecognizerConfig(null, properties), auth);
+        const uri = new URL(properties.getProperty(PropertyId.SpeechServiceConnection_Url));
+        expect(uri.hostname).toBe(hostname);
+        expect(uri.protocol).toBe("wss:");
+    });
+
+    test.each([
+        ["host", SpeechConfig.fromHost(new URL("wss://speech.example.test:8443"), key)],
+        ["endpoint", SpeechConfig.fromEndpoint(new URL("wss://speech.example.test:8443/recognize"), key)],
+    ] as const)("preserves an explicitly configured Speech %s with no region", async (_name, config): Promise<void> => {
+        const { properties } = config as SpeechConfigImpl;
+        await new SpeechConnectionFactory().create(new RecognizerConfig(null, properties), auth);
+        expect(new URL(properties.getProperty(PropertyId.SpeechServiceConnection_Url)).host).toBe("speech.example.test:8443");
+    });
+});
 
 describe("ConnectionFactoryBase.getRedirectUrlFromEndpoint", (): void => {
     const regionalHttpsUrl = "https://eastus.tts.speech.microsoft.com/cognitiveservices/websocket/v1";

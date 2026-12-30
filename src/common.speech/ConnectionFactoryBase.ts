@@ -5,6 +5,7 @@ import {
     ServicePropertiesPropertyName,
 } from "../common.speech/Exports.js";
 import { ConnectionRedirectEvent, Events, IConnection, IStringDictionary } from "../common/Exports.js";
+import { Contracts } from "../sdk/Contracts.js";
 import { PropertyId } from "../sdk/Exports.js";
 import { AuthInfo, IConnectionFactory, RecognizerConfig } from "./Exports.js";
 import { QueryParameterNames } from "./QueryParameterNames.js";
@@ -12,7 +13,8 @@ import { QueryParameterNames } from "./QueryParameterNames.js";
 export abstract class ConnectionFactoryBase implements IConnectionFactory {
 
     public static getHostSuffix(region: string): string {
-        if (!!region) {
+        if (region !== undefined) {
+            Contracts.throwIfInvalidRegion(region);
             if (region.toLowerCase().startsWith("china")) {
                 return ".azure.cn";
             }

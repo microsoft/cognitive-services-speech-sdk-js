@@ -25,9 +25,9 @@ export enum PropertyId {
     SpeechServiceConnection_Endpoint,
 
     /**
-     * The Cognitive Services Speech Service region. Under normal circumstances, you shouldn't have to
-     * use this property directly.
-     * Instead, use [[SpeechConfig.fromSubscription]], [[SpeechConfig.fromEndpoint]], [[SpeechConfig.fromAuthorizationToken]].
+     * The Speech service region name, such as `westus2`. It must be a single DNS label,
+     * not a hostname or URL. Use [[SpeechConfig.fromEndpoint]] or [[SpeechConfig.fromHost]]
+     * to configure a custom service endpoint.
      * @member PropertyId.SpeechServiceConnection_Region
      */
     SpeechServiceConnection_Region,

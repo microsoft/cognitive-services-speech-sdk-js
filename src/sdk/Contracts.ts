@@ -26,6 +26,13 @@ export class Contracts {
         }
     }
 
+    public static throwIfInvalidRegion(region: string): void {
+        if (typeof region !== "string" || region.length === 0 || region.length > 63 ||
+            /[^a-z0-9-]|^-|-$/i.test(region)) {
+            throw new Error("Invalid Speech region: expected a region name such as 'westus2', not a URL or hostname.");
+        }
+    }
+
     public static throwIfNullOrTooLong(param: string, name: string, maxLength: number): void {
         Contracts.throwIfNullOrUndefined(param, name);
 
