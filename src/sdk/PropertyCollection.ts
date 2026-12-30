@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT license.
 
+import { Contracts } from "./Contracts.js";
 import { PropertyId } from "./Exports.js";
 
 /**
@@ -60,6 +61,10 @@ export class PropertyCollection {
             keyToUse = key;
         } else {
             keyToUse = PropertyId[key];
+        }
+
+        if (keyToUse === PropertyId[PropertyId.SpeechServiceConnection_Region]) {
+            Contracts.throwIfInvalidRegion(value);
         }
 
         for (let n = 0; n < this.privKeys.length; n++) {
