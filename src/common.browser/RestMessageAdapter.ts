@@ -44,7 +44,7 @@ export class RestMessageAdapter {
             throw new ArgumentNullError("configParams");
         }
 
-        this.privHeaders = configParams.headers;
+        this.privHeaders = { ...configParams.headers };
         this.privIgnoreCache = configParams.ignoreCache;
     }
 
@@ -70,7 +70,7 @@ export class RestMessageAdapter {
     }
 
     public set options(configParams: IRequestOptions) {
-        this.privHeaders = configParams.headers;
+        this.privHeaders = { ...configParams.headers };
         this.privIgnoreCache = configParams.ignoreCache;
     }
 
@@ -83,8 +83,10 @@ export class RestMessageAdapter {
         uri: string,
         queryParams: { [key: string]: any } = {},
         body: any = null,
+        headers?: IRequestOptions["headers"],
         ): Promise<IRestResponse> {
 
+        const requestHeaders = { ...this.privHeaders, ...headers };
         const responseReceivedDeferral = new Deferred<IRestResponse>();
 
         const requestCommand = method === RestRequestType.File ? "POST" : method;
@@ -101,7 +103,7 @@ export class RestMessageAdapter {
         };
 
         const send = (postData: RequestBody): void => {
-            const sendRequest = bent(uri, requestCommand, this.privHeaders, 200, 201, 202, 204, 400, 401, 402, 403, 404);
+            const sendRequest = bent(uri, requestCommand, requestHeaders, 200, 201, 202, 204, 400, 401, 402, 403, 404);
             const params = this.queryParams(queryParams) === "" ? "" : `?${this.queryParams(queryParams)}`;
             sendRequest(params, postData).then( async (data: BentResponse): Promise<void> => {
                 if (method === RestRequestType.Delete || data.statusCode === 204) {
@@ -121,12 +123,12 @@ export class RestMessageAdapter {
         };
 
         if (this.privIgnoreCache) {
-            this.privHeaders["Cache-Control"] = "no-cache";
+            requestHeaders["Cache-Control"] = "no-cache";
         }
 
         if (method === RestRequestType.Post && body) {
-            this.privHeaders["content-type"] = "application/json";
-            this.privHeaders["Content-Type"] = "application/json";
+            requestHeaders["content-type"] = "application/json";
+            requestHeaders["Content-Type"] = "application/json";
         }
         send(body as RequestBody);
         return responseReceivedDeferral.promise;

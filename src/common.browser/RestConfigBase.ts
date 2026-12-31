@@ -31,7 +31,8 @@ export interface IRestParams {
 export class RestConfigBase {
 
     public static get requestOptions(): IRequestOptions {
-        return RestConfigBase.privDefaultRequestOptions;
+        const defaults = RestConfigBase.privDefaultRequestOptions;
+        return { ...defaults, headers: { ...defaults.headers } };
     }
 
     public static get configParams(): IRestParams {
