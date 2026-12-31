@@ -5,6 +5,7 @@ import {
     RestMessageAdapter,
     RestRequestType,
 } from "../common.browser/Exports.js";
+import { IStringDictionary } from "../common/Exports.js";
 import {
     PropertyId,
 } from "../sdk/Exports.js";
@@ -49,10 +50,12 @@ export class SynthesisRestAdapter {
      */
     public async getVoicesList(connectionId: string): Promise<IRestResponse> {
         const uri: string = await this.getVoicesListUri();
-        this.privRestAdapter.setHeaders(HeaderNames.ConnectionId, connectionId);
         const authInfo: AuthInfo = await this.privAuthentication.fetch(connectionId);
-        this.privRestAdapter.setHeaders(authInfo.headerName, authInfo.token);
-        return this.privRestAdapter.request(RestRequestType.Get, uri);
+        const headers: IStringDictionary<string> = { [HeaderNames.ConnectionId]: connectionId };
+        if (authInfo.token) {
+            headers[authInfo.headerName] = authInfo.token;
+        }
+        return this.privRestAdapter.request(RestRequestType.Get, uri, undefined, undefined, headers);
     }
 
     /**
