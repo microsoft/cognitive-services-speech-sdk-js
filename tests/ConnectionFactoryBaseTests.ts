@@ -50,6 +50,19 @@ describe("Speech region validation", (): void => {
         expect(createConfig).toThrow(invalidRegion);
     });
 
+    test.each(["", "West US 2", "westus.2", "/", "\\", "?", "#", "@", ":"])(
+        "rejects %j as a Bot Framework host label", (host: string): void => {
+            expect(() => BotFrameworkConfig.fromHost(host, key)).toThrow(invalidRegion);
+        });
+
+    test.each<[string | URL, string]>([
+        ["usgovarizona", "wss://usgovarizona.convai.speech.azure.us/"],
+        [new URL("wss://bot.example.test:8443"), "wss://bot.example.test:8443/"],
+    ])("preserves Bot Framework host selection for %s", (host, expected): void => {
+        const config = BotFrameworkConfig.fromHost(host, key);
+        expect(config.getProperty(PropertyId.SpeechServiceConnection_Host)).toBe(expected);
+    });
+
     test.each(["/", "\\", "?", "#", "@", ":", ".", "%", " ", "\n"])(
         "rejects a region property containing %j without changing the configured region", (character: string): void => {
             const config = SpeechConfig.fromSubscription(key, "westus2");

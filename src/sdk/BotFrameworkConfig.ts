@@ -97,7 +97,7 @@ export class BotFrameworkConfig extends DialogServiceConfigImpl {
      * @function
      * @public
      * @param {URL | string} host - If a URL is provided, the fully-qualified host with protocol (e.g.
-     * wss://your.host.com:1234) will be used. If a string is provided, it will be embedded in
+     * wss://your.host.com:1234) will be used. A string must be a single DNS label, which is embedded in
      * wss://{host}.convai.speech.azure.us.
      * @param {string} subscriptionKey - The subscription key. If a subscription key is not specified, an authorization
      * token must be set.
@@ -112,6 +112,9 @@ export class BotFrameworkConfig extends DialogServiceConfigImpl {
 
         void botId;
         Contracts.throwIfNullOrUndefined(host, "host");
+        if (!(host instanceof URL)) {
+            Contracts.throwIfInvalidRegion(host);
+        }
         const resolvedHost: URL = host instanceof URL ? host : new URL(`wss://${host}.convai.speech.azure.us`);
         Contracts.throwIfNullOrUndefined(resolvedHost, "resolvedHost");
 
